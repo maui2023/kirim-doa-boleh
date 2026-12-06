@@ -40,9 +40,9 @@ jobs:
           INPUT_OVERWRITE: ${{ inputs.overwrite }}
         run: |
           if [ "$INPUT_OVERWRITE" = "true" ]; then
-            python -m backend.doa_service init --overwrite
+            python -m backend.doa_service --feed-file data/pending-doa.json init --overwrite
           else
-            python -m backend.doa_service init
+            python -m backend.doa_service --feed-file data/pending-doa.json init
           fi
           python -m backend.doa_service verify
 
@@ -50,10 +50,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doa.db.enc
+          git add doa.db.enc data/pending-doa.json
           if git diff --cached --quiet; then
-            echo "No changes to doa.db.enc"
+            echo "No changes to doa.db.enc or data/pending-doa.json"
           else
             git commit -m "chore(db): initialize encrypted doa database"
-            git push
+            git pull --rebase origin main
+            git push origin main
           fi

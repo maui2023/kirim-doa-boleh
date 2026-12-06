@@ -20,6 +20,21 @@ on:
         description: "Kandungan doa"
         required: true
         type: string
+      doa_id:
+        description: "UUID Doa (pilihan, dijana pelayar)"
+        required: false
+        default: ""
+        type: string
+      key_hash:
+        description: "SHA-256 hash Secret Key (pilihan, dijana pelayar)"
+        required: false
+        default: ""
+        type: string
+      payload_encrypted:
+        description: "Payload tersulit AES-GCM (pilihan, dijana pelayar)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -50,12 +65,29 @@ jobs:
           INPUT_PHONE: ${{ inputs.sender_phone }}
           INPUT_CATEGORY: ${{ inputs.category }}
           INPUT_CONTENT: ${{ inputs.doa_content }}
+          INPUT_DOA_ID: ${{ inputs.doa_id }}
+          INPUT_KEY_HASH: ${{ inputs.key_hash }}
+          INPUT_PAYLOAD_ENCRYPTED: ${{ inputs.payload_encrypted }}
         run: |
-          python -m backend.doa_service --output-file .tmp-result/submit-result.json submit \
+          if [ ! -f doa.db.enc ]; then
+            python -m backend.doa_service init
+          fi
+          EXTRA_ARGS=()
+          if [ -n "$INPUT_DOA_ID" ]; then
+            EXTRA_ARGS+=(--id "$INPUT_DOA_ID")
+          fi
+          if [ -n "$INPUT_KEY_HASH" ]; then
+            EXTRA_ARGS+=(--key-hash "$INPUT_KEY_HASH")
+          fi
+          if [ -n "$INPUT_PAYLOAD_ENCRYPTED" ]; then
+            EXTRA_ARGS+=(--payload-encrypted "$INPUT_PAYLOAD_ENCRYPTED")
+          fi
+          python -m backend.doa_service --feed-file data/pending-doa.json --output-file .tmp-result/submit-result.json submit \
             --name "$INPUT_NAME" \
             --phone "$INPUT_PHONE" \
             --category "$INPUT_CATEGORY" \
-            --content "$INPUT_CONTENT"
+            --content "$INPUT_CONTENT" \
+            "${EXTRA_ARGS[@]}"
           echo "Submission processed. Secret Key written to protected artifact only."
 
       - name: Upload protected submission receipt
@@ -73,8 +105,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doa.db.enc
+          git add doa.db.enc data/pending-doa.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(db): record new encrypted doa submission"
-            git push
+            git commit -m "chore(db): record new encrypted doa submission [skip ci]"
+            git pull --rebase origin main
+            git push origin main
           fi

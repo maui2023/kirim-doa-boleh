@@ -21,22 +21,35 @@
         <h1 class="h5 fw-bold mb-0">Kirim Doa</h1>
         <p class="brand-subtitle mb-0">Titipkan Doa Peribadi Anda</p>
       </div>
-      <span class="badge rounded-pill badge-simulasi">Mod Simulasi</span>
+      <span class="badge rounded-pill badge-simulasi">SQLite3 Tersulit</span>
     </div>
   </header>
 
   <main class="app-container">
-    <div class="alert alert-light border small mb-3" role="note">
-      <i class="bi bi-shield-lock text-success me-1"></i>
-      <strong>Mod Simulasi Tempatan:</strong> Laman statik GitHub Pages tidak menyimpan token GitHub. Rekod demo disimpan sementara dalam sesi pelayar anda, manakala pemprosesan pangkalan data sebenar (`doa.db.enc`) dijalankan oleh pentadbir melalui GitHub Actions.
+    <div id="connectionStatusBanner" class="alert alert-light border small mb-3 d-flex justify-content-between align-items-start gap-2" role="note">
+      <div>
+        <i class="bi bi-shield-lock text-success me-1"></i>
+        <span id="connectionStatusText">Menyemak sambungan pangkalan data tersulit (<code>doa.db.enc</code>)...</span>
+      </div>
+      <button id="openConnectionModalBtn" type="button" class="btn btn-sm btn-outline-secondary rounded-3 flex-shrink-0" data-bs-toggle="modal" data-bs-target="#connectionSettingsModal">
+        <i class="bi bi-gear me-1"></i>Tetapan
+      </button>
+    </div>
+
+    <div id="manualWorkflowNotice" class="alert alert-warning small mb-3 d-none" role="alert">
+      <strong>Sambungan Simpan Belum Dikonfigurasi:</strong> Untuk menyimpan doa ke <code>doa.db.enc</code> di GitHub supaya orang lain dapat melihatnya di halaman Baca Doa, masukkan URL Relay atau Token GitHub dalam <strong>Tetapan</strong>, atau jalankan workflow secara manual di GitHub Actions.
+      <div class="mt-2 d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-dark rounded-3" data-bs-toggle="modal" data-bs-target="#connectionSettingsModal">Buka Tetapan Sambungan</button>
+        <a id="manualSubmitWorkflowLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-dark rounded-3">Buka GitHub Actions</a>
+      </div>
     </div>
 
     <section id="secretKeyResultCard" class="krd-card d-none border-success">
       <div class="d-flex align-items-center gap-2 mb-2 text-success">
         <i class="bi bi-check-circle-fill fs-4"></i>
-        <h2 class="h6 fw-bold mb-0">Doa Anda Telah Direkodkan</h2>
+        <h2 class="h6 fw-bold mb-0">Doa Anda Telah Dihantar Ke Pangkalan Data</h2>
       </div>
-      <p class="small text-secondary mb-2">
+      <p id="submitSyncStatus" class="small text-secondary mb-2">
         Simpan <strong>Secret Key</strong> di bawah dan berikan hanya kepada pembaca sah yang menghubungi anda melalui WhatsApp. Kunci ini <strong>tidak akan dipaparkan semula</strong>.
       </p>
       <div id="generatedSecretKey" class="secret-key-box mb-3">KRD-XXXX-XXXX</div>
@@ -94,12 +107,45 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
         </div>
         <div class="modal-body">
-          <p class="small mb-2">Adakah anda pasti ingin menghantar doa ini? Anda akan menerima satu <strong>Secret Key</strong> unik selepas pengesahan.</p>
+          <p class="small mb-2">Adakah anda pasti ingin menyimpan doa ini ke pangkalan data tersulit? Anda akan menerima satu <strong>Secret Key</strong> unik selepas pengesahan.</p>
           <p id="confirmSummary" class="small text-muted mb-0"></p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Semak Semula</button>
           <button type="button" id="confirmSubmitBtn" class="btn btn-krd-primary px-4">Ya, Hantar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connection Settings Modal -->
+  <div class="modal fade" id="connectionSettingsModal" tabindex="-1" aria-labelledby="connectionSettingsLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content rounded-4">
+        <div class="modal-header">
+          <h2 class="modal-title h6 fw-bold" id="connectionSettingsLabel">Tetapan Sambungan GitHub (Tulis ke doa.db.enc)</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-secondary mb-3">
+            Data disimpan ke dalam SQLite3 tersulit (<code>doa.db.enc</code>) melalui GitHub Actions menggunakan <code>DOA_ENCRYPTION_KEY</code> di GitHub Secrets. Tetapkan URL Relay atau Token GitHub di bawah (disimpan dalam <code>localStorage</code> pelayar anda sahaja).
+          </p>
+          <div class="mb-3">
+            <label for="settingRelayUrl" class="form-label small fw-semibold">URL Relay / Worker (Pilihan)</label>
+            <input type="url" class="form-control" id="settingRelayUrl" placeholder="https://kirim-doa-relay.workers.dev">
+          </div>
+          <div class="mb-2">
+            <label for="settingGithubToken" class="form-label small fw-semibold">GitHub Fine-Grained Token (Actions: Read &amp; Write)</label>
+            <input type="password" class="form-control" id="settingGithubToken" placeholder="github_pat_...">
+          </div>
+          <p class="small text-muted mb-0">Tiada token atau kunci enkripsi disimpan di dalam kod sumber repositori.</p>
+        </div>
+        <div class="modal-footer justify-content-between">
+          <button type="button" id="clearConnectionSettingsBtn" class="btn btn-sm btn-outline-danger rounded-3">Padam Tetapan</button>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Tutup</button>
+            <button type="button" id="saveConnectionSettingsBtn" class="btn btn-krd-primary px-4">Simpan</button>
+          </div>
         </div>
       </div>
     </div>

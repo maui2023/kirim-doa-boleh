@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from pathlib import Path
@@ -165,3 +166,38 @@ def verify_secret_key(secret_key: str, expected_hash: str) -> bool:
         return False
     actual_hash = hash_secret_key(secret_key)
     return hmac.compare_digest(actual_hash, expected_hash.strip().lower())
+
+
+def derive_payload_key(secret_key: str) -> bytes:
+    """Derive a domain-separated 256-bit AES key from a Secret Key for browser/Python payload encryption."""
+    normalized = normalize_secret_key(secret_key)
+    if not normalized:
+        raise EncryptionError("Secret Key cannot be empty.")
+    return hashlib.sha256(b"kirim-doa-payload-v1:" + normalized.encode("utf-8")).digest()
+
+
+def encrypt_doa_payload(
+    sender_name: str,
+    doa_content: str,
+    secret_key: str,
+    doa_id: str,
+) -> str:
+    """Encrypt sender_name and doa_content with the Secret Key so public queue JSON stays confidential."""
+    payload_key = derive_payload_key(secret_key)
+    payload_json = json.dumps(
+        {"sender_name": sender_name, "doa_content": doa_content},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return encrypt_text(payload_json, payload_key, aad=doa_id.encode("utf-8"))
+
+
+def decrypt_doa_payload(token: str, secret_key: str, doa_id: str) -> dict[str, str]:
+    """Decrypt an encrypted doa payload token using the Secret Key."""
+    payload_key = derive_payload_key(secret_key)
+    decoded = decrypt_text(token, payload_key, aad=doa_id.encode("utf-8"))
+    data = json.loads(decoded)
+    return {
+        "sender_name": str(data.get("sender_name", "")),
+        "doa_content": str(data.get("doa_content", "")),
+    }

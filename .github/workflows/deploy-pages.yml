@@ -10,6 +10,7 @@ on:
       - "service-worker.js"
       - "assets/**"
       - "pages/**"
+      - "!data/**"
       - ".github/workflows/deploy-pages.yml"
   workflow_dispatch:
 
@@ -37,6 +38,7 @@ jobs:
           mkdir -p _site
           cp index.html manifest.json service-worker.js _site/
           cp -r assets pages _site/
+          if [ -d data ]; then cp -r data _site/; fi
           touch _site/.nojekyll
 
       - name: Setup Pages

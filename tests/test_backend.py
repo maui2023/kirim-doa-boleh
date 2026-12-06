@@ -19,6 +19,7 @@ from backend.doa_service import (
     AuthorizationError,
     ValidationError,
     complete_doa,
+    export_pending_feed,
     maintain_database,
     request_pending_doa,
     submit_doa,
@@ -28,8 +29,10 @@ from backend.doa_service import (
 from backend.encryption import (
     EncryptionError,
     decrypt_bytes,
+    decrypt_doa_payload,
     decrypt_text,
     encrypt_bytes,
+    encrypt_doa_payload,
     encrypt_text,
     generate_secret_key,
     hash_secret_key,
@@ -165,6 +168,136 @@ class DatabaseAndServiceTests(unittest.TestCase):
             conn.execute("UPDATE doa SET expires_at = ? WHERE id = ?", (past, sub["id"]))
             res = maintain_database(conn, completed_retention_days=7)
             self.assertEqual(res["deleted_expired"], 1)
+
+    def test_payload_encryption_and_feed_export(self) -> None:
+        import json
+        import uuid
+
+        key = load_key()
+        feed_path = Path(self.tmp_dir.name) / "data" / "pending-doa.json"
+
+        with encrypted_db_session(enc_path=self.enc_path) as conn:
+            created_ids = []
+            for idx in range(6):
+                res = submit_doa(
+                    conn,
+                    key,
+                    sender_name=f"Pengirim {idx}",
+                    sender_phone=f"012345678{idx}",
+                    doa_content=f"Kandungan doa rahsia {idx}",
+                    category="Keluarga",
+                )
+                created_ids.append(res)
+
+            # Also test client-side pre-encrypted submission
+            client_id = str(uuid.uuid4())
+            client_key = generate_secret_key()
+            client_hash = hash_secret_key(client_key)
+            client_payload = encrypt_doa_payload(
+                "Hafiz", "Doa khas dari pelayar", client_key, client_id
+            )
+            submit_doa(
+                conn,
+                key,
+                sender_name="[Tersulit]",
+                sender_phone="0198765432",
+                doa_content="[Tersulit]",
+                category="Rezeki",
+                doa_id=client_id,
+                key_hash=client_hash,
+                payload_encrypted=client_payload,
+            )
+
+            feed = export_pending_feed(conn, key, output_path=feed_path, limit=5)
+            self.assertEqual(feed["total_pending"], 7)
+            self.assertEqual(len(feed["items"]), 5)
+
+            written = json.loads(feed_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(written["items"]), 5)
+            newest = written["items"][0]
+            self.assertEqual(newest["id"], client_id)
+            self.assertEqual(newest["sender_phone_display"], "+6019-876 5432")
+            self.assertTrue(newest["whatsapp_url"].startswith("https://wa.me/60198765432?text="))
+            self.assertNotIn("sender_name", newest)
+            self.assertNotIn("doa_content", newest)
+            self.assertNotIn("key_hash", newest)
+
+            decrypted = decrypt_doa_payload(newest["payload_encrypted"], client_key, client_id)
+            self.assertEqual(decrypted["sender_name"], "Hafiz")
+            self.assertEqual(decrypted["doa_content"], "Doa khas dari pelayar")
+            with self.assertRaises(EncryptionError):
+                decrypt_doa_payload(newest["payload_encrypted"], "KRD-WRONG-KEY1", client_id)
+
+            # Complete directly from pending and verify feed removes it
+            complete_doa(conn, client_id, client_key)
+            feed_after = export_pending_feed(conn, key, output_path=feed_path, limit=5)
+            self.assertEqual(feed_after["total_pending"], 6)
+            self.assertNotIn(client_id, [item["id"] for item in feed_after["items"]])
+
+    def test_http_server_real_db_roundtrip(self) -> None:
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+        from urllib.request import Request, urlopen
+
+        from backend.server import KirimDoaRequestHandler
+
+        feed_path = Path(self.tmp_dir.name) / "data" / "pending-doa.json"
+        handler_cls = type(
+            "TestHandler",
+            (KirimDoaRequestHandler,),
+            {"enc_db_path": self.enc_path, "feed_path": feed_path},
+        )
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{port}/api/health") as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(health["ok"])
+
+            req = Request(
+                f"http://127.0.0.1:{port}/api/submit",
+                data=json.dumps({
+                    "sender_name": "Aisyah",
+                    "sender_phone": "0123456789",
+                    "category": "Kesihatan",
+                    "doa_content": "Semoga diberi kesihatan yang baik."
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req) as resp:
+                sub = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(sub["status"], "pending")
+                self.assertIn("secret_key", sub)
+
+            with urlopen(f"http://127.0.0.1:{port}/api/pending") as resp:
+                pending_feed = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(pending_feed["total_pending"], 1)
+                self.assertEqual(pending_feed["items"][0]["id"], sub["id"])
+
+            req_complete = Request(
+                f"http://127.0.0.1:{port}/api/complete",
+                data=json.dumps({
+                    "doa_id": sub["id"],
+                    "secret_key": sub["secret_key"],
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req_complete) as resp:
+                done = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(done["status"], "completed")
+
+            with urlopen(f"http://127.0.0.1:{port}/api/pending") as resp:
+                pending_after = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(pending_after["total_pending"], 0)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

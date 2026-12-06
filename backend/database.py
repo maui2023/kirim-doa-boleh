@@ -180,9 +180,20 @@ def _secure_delete(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
+    """Add any newly introduced columns to existing encrypted databases safely."""
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(doa)").fetchall()
+    }
+    if cols and "payload_encrypted" not in cols:
+        conn.execute("ALTER TABLE doa ADD COLUMN payload_encrypted TEXT")
+
+
 def _apply_schema_and_seed(conn: sqlite3.Connection, schema_path: Path = SCHEMA_PATH) -> None:
     """Create tables and insert initial seed templates and amalan if empty."""
     conn.executescript(schema_path.read_text(encoding="utf-8"))
+    _ensure_schema_migrations(conn)
 
     template_count = conn.execute("SELECT COUNT(*) FROM doa_templates").fetchone()[0]
     if template_count == 0:
@@ -237,6 +248,8 @@ def encrypted_db_session(
         conn = sqlite3.connect(tmp_db)
         conn.row_factory = sqlite3.Row
         try:
+            if not read_only:
+                _ensure_schema_migrations(conn)
             yield conn
             if not read_only:
                 conn.commit()

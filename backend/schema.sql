@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS doa (
     category TEXT NOT NULL DEFAULT 'Umum',
     doa_content TEXT NOT NULL,
     key_hash TEXT NOT NULL,
+    payload_encrypted TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'authorized', 'completed')),
     created_at TEXT NOT NULL,
     authorized_at TEXT,

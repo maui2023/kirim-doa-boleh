@@ -1,9 +1,15 @@
 import { AMALAN_HARIAN, DOA_CATEGORIES, DOA_TEMPLATES } from "./templates.js";
 import {
-  completeDoaSimulation,
-  requestPendingDoaListSimulation,
-  submitDoaSimulation,
-  unlockDoaSimulation,
+  ConfigurationError,
+  clearConnectionSettings,
+  completeDoa,
+  fetchPendingDoaFeed,
+  getActiveWriteTransport,
+  getConnectionSettings,
+  getGithubRepoUrls,
+  saveConnectionSettings,
+  submitDoa,
+  unlockPendingDoa,
   validateMalaysianPhone
 } from "./doa.js";
 
@@ -27,8 +33,74 @@ function showToast(message, variant = "success") {
   toastEl.classList.remove("text-bg-success", "text-bg-danger", "text-bg-warning");
   toastEl.classList.add(`text-bg-${variant}`);
   toastBody.textContent = message;
-  const instance = window.bootstrap.Toast.getOrCreateInstance(toastEl, { delay: 3200 });
+  const instance = window.bootstrap.Toast.getOrCreateInstance(toastEl, { delay: 3600 });
   instance.show();
+}
+
+function formatDoaTimestamp(isoString) {
+  if (!isoString) {
+    return "";
+  }
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  try {
+    return date.toLocaleString("ms-MY", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return date.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
+function initConnectionSettingsModal(onChange) {
+  const modalEl = document.getElementById("connectionSettingsModal");
+  const relayInput = document.getElementById("settingRelayUrl");
+  const tokenInput = document.getElementById("settingGithubToken");
+  const saveBtn = document.getElementById("saveConnectionSettingsBtn");
+  const clearBtn = document.getElementById("clearConnectionSettingsBtn");
+  if (!modalEl || !relayInput || !tokenInput) {
+    return null;
+  }
+
+  const modal = window.bootstrap ? new window.bootstrap.Modal(modalEl) : null;
+
+  const populateFields = () => {
+    const settings = getConnectionSettings();
+    relayInput.value = settings.relayUrl || "";
+    tokenInput.value = settings.githubToken || "";
+  };
+
+  modalEl.addEventListener("show.bs.modal", populateFields);
+  populateFields();
+
+  saveBtn?.addEventListener("click", async () => {
+    saveConnectionSettings({
+      relayUrl: relayInput.value,
+      githubToken: tokenInput.value
+    });
+    modal?.hide();
+    showToast("Tetapan sambungan disimpan dalam pelayar anda.", "success");
+    if (onChange) {
+      await onChange();
+    }
+  });
+
+  clearBtn?.addEventListener("click", async () => {
+    clearConnectionSettings();
+    populateFields();
+    modal?.hide();
+    showToast("Tetapan sambungan telah dipadam.", "warning");
+    if (onChange) {
+      await onChange();
+    }
+  });
+
+  return modal;
 }
 
 function initSubmitPage() {
@@ -47,8 +119,43 @@ function initSubmitPage() {
   const confirmBtn = document.getElementById("confirmSubmitBtn");
   const summaryEl = document.getElementById("confirmSummary");
   const resultCard = document.getElementById("secretKeyResultCard");
+  const syncStatusEl = document.getElementById("submitSyncStatus");
   const secretKeyDisplay = document.getElementById("generatedSecretKey");
   const copyKeyBtn = document.getElementById("copySecretKeyBtn");
+  const statusTextEl = document.getElementById("connectionStatusText");
+  const manualNoticeEl = document.getElementById("manualWorkflowNotice");
+  const manualLinkEl = document.getElementById("manualSubmitWorkflowLink");
+
+  if (manualLinkEl) {
+    manualLinkEl.href = getGithubRepoUrls().submitWorkflowUrl;
+  }
+
+  async function refreshConnectionBanner() {
+    const transport = await getActiveWriteTransport();
+    if (!statusTextEl || !manualNoticeEl) {
+      return;
+    }
+    if (transport === "local-api") {
+      statusTextEl.textContent =
+        "Disambungkan ke pelayan tempatan (SQLite3 tersulit doa.db.enc). Data disimpan secara langsung.";
+      manualNoticeEl.classList.add("d-none");
+    } else if (transport === "relay") {
+      statusTextEl.textContent =
+        "Disambungkan ke Relay GitHub Actions. Doa disimpan ke doa.db.enc dan dipaparkan kepada pengguna lain.";
+      manualNoticeEl.classList.add("d-none");
+    } else if (transport === "github-token") {
+      statusTextEl.textContent =
+        "Disambungkan terus ke GitHub Actions melalui token pelayar anda. Doa disimpan ke doa.db.enc.";
+      manualNoticeEl.classList.add("d-none");
+    } else {
+      statusTextEl.textContent =
+        "Tiada Relay URL atau Token GitHub aktif pada pelayar ini.";
+      manualNoticeEl.classList.remove("d-none");
+    }
+  }
+
+  const connectionModal = initConnectionSettingsModal(refreshConnectionBanner);
+  refreshConnectionBanner();
 
   DOA_CATEGORIES.forEach((cat) => {
     const opt = document.createElement("option");
@@ -120,18 +227,33 @@ function initSubmitPage() {
     if (!pendingPayload) {
       return;
     }
+    const originalText = confirmBtn.textContent;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Menyimpan...";
     try {
-      const result = await submitDoaSimulation(pendingPayload);
+      const result = await submitDoa(pendingPayload);
       confirmModal?.hide();
       form.reset();
       updateCharCount();
       secretKeyDisplay.textContent = result.secretKey;
+      if (syncStatusEl) {
+        syncStatusEl.textContent = result.syncedToFeed
+          ? "Doa telah disimpan ke doa.db.enc dan kini boleh dilihat oleh pembaca di halaman Baca Doa. Simpan Secret Key ini dan berikan hanya kepada pembaca sah."
+          : "Doa telah dihantar ke GitHub Actions untuk disimpan ke doa.db.enc (mengambil masa ~20-30 saat untuk muncul di halaman Baca Doa). Simpan Secret Key ini.";
+      }
       resultCard.classList.remove("d-none");
       resultCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      showToast("Doa berjaya direkodkan dalam mod simulasi!", "success");
+      showToast("Doa berjaya dihantar untuk disimpan ke doa.db.enc!", "success");
       pendingPayload = null;
     } catch (err) {
+      confirmModal?.hide();
       showToast(err.message || "Gagal menghantar doa.", "danger");
+      if (err instanceof ConfigurationError) {
+        connectionModal?.show();
+      }
+    } finally {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = originalText;
     }
   });
 
@@ -149,26 +271,6 @@ function initSubmitPage() {
   });
 }
 
-function formatDoaTimestamp(isoString) {
-  if (!isoString) {
-    return "";
-  }
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  try {
-    return date.toLocaleString("ms-MY", {
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
-  } catch {
-    return date.toISOString().slice(0, 16).replace("T", " ");
-  }
-}
-
 function initReadPage() {
   const container = document.getElementById("readDoaContainer");
   if (!container) {
@@ -176,6 +278,8 @@ function initReadPage() {
   }
 
   const countLabel = document.getElementById("pendingCountLabel");
+  const feedMetaLabel = document.getElementById("feedMetaLabel");
+  const errorAlert = document.getElementById("readErrorAlert");
   const refreshBtn = document.getElementById("refreshPendingBtn");
   const emptyState = document.getElementById("noPendingDoaCard");
   const pendingListSection = document.getElementById("pendingDoaListSection");
@@ -184,8 +288,6 @@ function initReadPage() {
   const refBadge = document.getElementById("pendingDoaRef");
   const catBadge = document.getElementById("pendingDoaCategory");
   const phoneEl = document.getElementById("pendingDoaPhone");
-  const demoHint = document.getElementById("demoKeyHint");
-  const demoKeyCode = document.getElementById("demoKeyCode");
   const whatsappBtn = document.getElementById("requestWhatsappBtn");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
@@ -194,6 +296,8 @@ function initReadPage() {
   const unlockedCategory = document.getElementById("unlockedCategory");
   const unlockedContent = document.getElementById("unlockedDoaContent");
   const completeBtn = document.getElementById("markCompletedBtn");
+
+  const connectionModal = initConnectionSettingsModal();
 
   let pendingItems = [];
   let activeDoaId = null;
@@ -230,15 +334,6 @@ function initReadPage() {
     }
     whatsappBtn.href = pending.whatsapp_url;
 
-    if (pending.is_demo) {
-      if (demoKeyCode) {
-        demoKeyCode.textContent = pending.demo_key || "KRD-DEMO-2026";
-      }
-      demoHint.classList.remove("d-none");
-    } else {
-      demoHint.classList.add("d-none");
-    }
-
     highlightActiveQueueItem();
 
     if (scrollToUnlock) {
@@ -256,26 +351,15 @@ function initReadPage() {
     const topRow = document.createElement("div");
     topRow.className = "d-flex justify-content-between align-items-center gap-2 mb-1";
 
-    const leftBadges = document.createElement("div");
-    leftBadges.className = "d-flex align-items-center gap-1 flex-wrap";
-
     const refEl = document.createElement("span");
     refEl.className = "badge text-bg-dark";
     refEl.textContent = `#${index + 1} • ${item.id.slice(0, 8).toUpperCase()}`;
-    leftBadges.appendChild(refEl);
-
-    if (item.is_demo) {
-      const demoBadge = document.createElement("span");
-      demoBadge.className = "badge rounded-pill badge-simulasi";
-      demoBadge.textContent = "Demo";
-      leftBadges.appendChild(demoBadge);
-    }
 
     const catEl = document.createElement("span");
     catEl.className = "badge rounded-pill text-bg-light border";
     catEl.textContent = item.category;
 
-    topRow.append(leftBadges, catEl);
+    topRow.append(refEl, catEl);
 
     const metaRow = document.createElement("div");
     metaRow.className = "d-flex justify-content-between align-items-center flex-wrap gap-1 small text-secondary mb-2";
@@ -353,49 +437,78 @@ function initReadPage() {
 
   async function loadPending() {
     unlockedCard.classList.add("d-none");
+    errorAlert?.classList.add("d-none");
     activeSecretKey = null;
-    pendingItems = await requestPendingDoaListSimulation(5);
+    if (countLabel) {
+      countLabel.textContent = "Memuatkan senarai doa...";
+    }
 
-    if (pendingItems.length === 0) {
-      activeDoaId = null;
-      if (countLabel) {
-        countLabel.textContent = "Tiada doa menunggu";
+    try {
+      const feed = await fetchPendingDoaFeed();
+      pendingItems = feed.items;
+
+      if (feedMetaLabel) {
+        const updatedText = feed.generated_at
+          ? `Dikemas kini: ${formatDoaTimestamp(feed.generated_at)}`
+          : "Pangkalan data belum mengandungi rekod";
+        feedMetaLabel.textContent = `${updatedText} (${feed.source})`;
       }
+
+      if (pendingItems.length === 0) {
+        activeDoaId = null;
+        if (countLabel) {
+          countLabel.textContent = "Tiada doa menunggu";
+        }
+        pendingListSection?.classList.add("d-none");
+        pendingCard.classList.add("d-none");
+        emptyState.classList.remove("d-none");
+        return;
+      }
+
+      if (countLabel) {
+        countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} doa menunggu`;
+      }
+      emptyState.classList.add("d-none");
+      pendingListSection?.classList.remove("d-none");
+      renderPendingList();
+
+      const selected = pendingItems.find((item) => item.id === activeDoaId) || pendingItems[0];
+      selectPendingDoa(selected);
+    } catch (err) {
+      pendingItems = [];
+      activeDoaId = null;
       pendingListSection?.classList.add("d-none");
       pendingCard.classList.add("d-none");
-      emptyState.classList.remove("d-none");
-      return;
+      emptyState.classList.add("d-none");
+      if (countLabel) {
+        countLabel.textContent = "Gagal memuatkan data";
+      }
+      if (errorAlert) {
+        errorAlert.textContent = err.message || "Gagal memuatkan senarai doa daripada GitHub.";
+        errorAlert.classList.remove("d-none");
+      }
     }
-
-    if (countLabel) {
-      countLabel.textContent = `Menunjukkan ${pendingItems.length} doa menunggu`;
-    }
-    emptyState.classList.add("d-none");
-    pendingListSection?.classList.remove("d-none");
-    renderPendingList();
-
-    const selected = pendingItems.find((item) => item.id === activeDoaId) || pendingItems[0];
-    selectPendingDoa(selected);
   }
 
   refreshBtn?.addEventListener("click", loadPending);
 
   unlockForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!activeDoaId) {
-      showToast("Tiada doa menunggu untuk dibuka.", "warning");
+    const selectedItem = pendingItems.find((item) => item.id === activeDoaId);
+    if (!selectedItem) {
+      showToast("Tiada doa menunggu dipilih.", "warning");
       return;
     }
     try {
       const enteredKey = secretKeyInput.value.trim();
-      const unlocked = await unlockDoaSimulation(activeDoaId, enteredKey);
+      const unlocked = await unlockPendingDoa(selectedItem, enteredKey);
       activeSecretKey = enteredKey;
       unlockedSender.textContent = unlocked.sender_name;
       unlockedCategory.textContent = unlocked.category;
       unlockedContent.textContent = unlocked.doa_content;
       unlockedCard.classList.remove("d-none");
       unlockedCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      showToast("Doa berjaya dibuka. Semoga Allah memakbulkan doa ini.", "success");
+      showToast("Doa berjaya dinyahsulit. Semoga Allah memakbulkan doa ini.", "success");
     } catch (err) {
       showToast(err.message || "Secret Key tidak sah.", "danger");
     }
@@ -405,14 +518,28 @@ function initReadPage() {
     if (!activeDoaId || !activeSecretKey) {
       return;
     }
+    const originalHtml = completeBtn.innerHTML;
+    completeBtn.disabled = true;
+    completeBtn.textContent = "Mengemas kini doa.db.enc...";
     try {
-      await completeDoaSimulation(activeDoaId, activeSecretKey);
+      const res = await completeDoa(activeDoaId, activeSecretKey);
       secretKeyInput.value = "";
       activeSecretKey = null;
-      showToast("Alhamdulillah, doa telah ditanda selesai dibaca.", "success");
+      showToast(
+        res.syncedToFeed
+          ? "Alhamdulillah, doa telah ditanda selesai di dalam doa.db.enc."
+          : "Permintaan tanda selesai telah dihantar ke GitHub Actions (~20-30 saat untuk kemas kini).",
+        "success"
+      );
       await loadPending();
     } catch (err) {
       showToast(err.message || "Gagal menanda doa selesai.", "danger");
+      if (err instanceof ConfigurationError) {
+        connectionModal?.show();
+      }
+    } finally {
+      completeBtn.disabled = false;
+      completeBtn.innerHTML = originalHtml;
     }
   });
 

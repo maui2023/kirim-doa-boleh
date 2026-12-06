@@ -42,14 +42,15 @@ jobs:
             echo "doa.db.enc not found; run initialize-database.yml first."
             exit 0
           fi
-          python -m backend.doa_service maintain --completed-days "$INPUT_RETENTION"
+          python -m backend.doa_service --feed-file data/pending-doa.json maintain --completed-days "$INPUT_RETENTION"
 
       - name: Commit maintained encrypted database
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doa.db.enc
+          git add doa.db.enc data/pending-doa.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(db): maintenance cleanup and re-encryption"
-            git push
+            git commit -m "chore(db): maintenance cleanup and re-encryption [skip ci]"
+            git pull --rebase origin main
+            git push origin main
           fi

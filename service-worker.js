@@ -1,7 +1,7 @@
-const CACHE_NAME = "kirim-doa-public-v2";
+const CACHE_NAME = "kirim-doa-public-v3";
 
 // Only public static assets, templates, and Amalan Harian are cached.
-// NEVER cache Secret Keys, private user records, decrypted doa, or doa.db.enc.
+// NEVER cache Secret Keys, private user records, decrypted doa, pending-doa.json, or doa.db.enc.
 const PUBLIC_ASSETS = [
   "./",
   "./index.html",
@@ -11,6 +11,7 @@ const PUBLIC_ASSETS = [
   "./pages/read-doa.html",
   "./pages/amalan.html",
   "./assets/css/style.css",
+  "./assets/js/config.js",
   "./assets/js/templates.js",
   "./assets/js/doa.js",
   "./assets/js/app.js",
@@ -21,10 +22,13 @@ const PUBLIC_ASSETS = [
 
 const NEVER_CACHE_PATTERNS = [
   /doa\.db(\.enc)?/i,
+  /pending-doa\.json/i,
+  /\/api\//i,
   /secret/i,
   /unlock/i,
   /submit-result/i,
-  /api\.github\.com/i
+  /api\.github\.com/i,
+  /raw\.githubusercontent\.com/i
 ];
 
 self.addEventListener("install", (event) => {

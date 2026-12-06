@@ -19,7 +19,9 @@ from backend.database import (
     verify_encrypted_database,
 )
 from backend.encryption import (
+    decrypt_doa_payload,
     decrypt_text,
+    encrypt_doa_payload,
     encrypt_text,
     generate_secret_key,
     hash_secret_key,
@@ -31,10 +33,13 @@ MAX_NAME_LENGTH = 100
 MAX_CATEGORY_LENGTH = 60
 MAX_DOA_LENGTH = 2000
 DEFAULT_RETENTION_DAYS = 30
+DEFAULT_FEED_PATH = Path("data/pending-doa.json")
+DEFAULT_FEED_LIMIT = 5
 VALID_STATUSES = ("pending", "authorized", "completed")
 
 # Malaysian mobile number: 01x-xxxxxxx(x) or +601x... or 601x...
 _MY_PHONE_RE = re.compile(r"^601[0-9]{8,9}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ValidationError(ValueError):
@@ -107,15 +112,41 @@ def submit_doa(
     doa_content: str,
     category: str = "Umum",
     retention_days: int = DEFAULT_RETENTION_DAYS,
+    doa_id: str | None = None,
+    key_hash: str | None = None,
+    payload_encrypted: str | None = None,
 ) -> dict[str, str]:
-    """Insert a new pending doa and return its ID and one-time Secret Key."""
+    """Insert a new pending doa and return its ID and Secret Key (or precomputed hash status)."""
     name, phone, content, cat = validate_doa_submission(
         sender_name, sender_phone, doa_content, category
     )
-    doa_id = str(uuid.uuid4())
-    secret_key = generate_secret_key()
-    key_hash = hash_secret_key(secret_key)
-    phone_encrypted = encrypt_text(phone, key, aad=doa_id.encode("utf-8"))
+    if doa_id:
+        try:
+            resolved_id = str(uuid.UUID(doa_id.strip()))
+        except ValueError as exc:
+            raise ValidationError("UUID doa tidak sah.") from exc
+    else:
+        resolved_id = str(uuid.uuid4())
+
+    if key_hash is not None or payload_encrypted is not None:
+        normalized_hash = (key_hash or "").strip().lower()
+        if not _SHA256_HEX_RE.match(normalized_hash):
+            raise ValidationError("key_hash tidak sah.")
+        token = (payload_encrypted or "").strip()
+        if not token:
+            raise ValidationError("payload_encrypted wajib diisi.")
+        resolved_key_hash = normalized_hash
+        resolved_payload_encrypted = token
+        returned_secret_key = ""
+    else:
+        secret_key = generate_secret_key()
+        resolved_key_hash = hash_secret_key(secret_key)
+        resolved_payload_encrypted = encrypt_doa_payload(
+            name, content, secret_key, resolved_id
+        )
+        returned_secret_key = secret_key
+
+    phone_encrypted = encrypt_text(phone, key, aad=resolved_id.encode("utf-8"))
 
     now = _utc_now()
     expires = now + timedelta(days=max(1, retention_days))
@@ -124,17 +155,38 @@ def submit_doa(
         """
         INSERT INTO doa (
             id, sender_name, sender_phone_encrypted, category, doa_content,
-            key_hash, status, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+            key_hash, payload_encrypted, status, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
         """,
-        (doa_id, name, phone_encrypted, cat, content, key_hash, _iso(now), _iso(expires)),
+        (
+            resolved_id,
+            name,
+            phone_encrypted,
+            cat,
+            content,
+            resolved_key_hash,
+            resolved_payload_encrypted,
+            _iso(now),
+            _iso(expires),
+        ),
     )
-    return {
-        "id": doa_id,
-        "secret_key": secret_key,
+    result = {
+        "id": resolved_id,
         "status": "pending",
         "created_at": _iso(now),
     }
+    if returned_secret_key:
+        result["secret_key"] = returned_secret_key
+    return result
+
+
+def format_phone_display(phone: str) -> str:
+    """Format normalized Malaysian phone number for display."""
+    digits = re.sub(r"\D", "", phone or "")
+    match = re.match(r"^60(1\d)(\d{3,4})(\d{4})$", digits)
+    if match:
+        return f"+60{match.group(1)}-{match.group(2)} {match.group(3)}"
+    return f"+{digits}" if digits else "-"
 
 
 def build_whatsapp_request_url(phone: str, doa_id: str) -> str:
@@ -145,6 +197,74 @@ def build_whatsapp_request_url(phone: str, doa_id: str) -> str:
         "Sila balas dengan Secret Key anda jika bersetuju. Terima kasih."
     )
     return f"https://wa.me/{phone}?text={quote(message, safe='')}"
+
+
+def list_pending_doa_feed(
+    conn: sqlite3.Connection,
+    key: bytes,
+    limit: int = DEFAULT_FEED_LIMIT,
+) -> dict[str, Any]:
+    """Build sanitized public queue feed (up to limit pending records) from encrypted DB."""
+    now = _utc_now()
+    now_iso = _iso(now)
+    total_pending = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM doa WHERE status = 'pending' AND expires_at > ?",
+            (now_iso,),
+        ).fetchone()[0]
+    )
+    rows = conn.execute(
+        """
+        SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
+        FROM doa
+        WHERE status = 'pending' AND expires_at > ?
+        ORDER BY created_at DESC
+        LIMIT ?
+        """,
+        (now_iso, max(1, limit)),
+    ).fetchall()
+
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        phone = decrypt_text(
+            row["sender_phone_encrypted"], key, aad=row["id"].encode("utf-8")
+        )
+        items.append(
+            {
+                "id": row["id"],
+                "category": row["category"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "sender_phone_display": format_phone_display(phone),
+                "whatsapp_url": build_whatsapp_request_url(phone, row["id"]),
+                "payload_encrypted": row["payload_encrypted"],
+            }
+        )
+
+    return {
+        "generated_at": _iso(now),
+        "total_pending": total_pending,
+        "limit": max(1, limit),
+        "items": items,
+    }
+
+
+def export_pending_feed(
+    conn: sqlite3.Connection,
+    key: bytes,
+    output_path: Path = DEFAULT_FEED_PATH,
+    limit: int = DEFAULT_FEED_LIMIT,
+) -> dict[str, Any]:
+    """Export sanitized pending queue JSON for static GitHub Pages consumption."""
+    feed = list_pending_doa_feed(conn, key, limit=limit)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
+    tmp_path.write_text(
+        json.dumps(feed, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp_path.replace(output_path)
+    return feed
 
 
 def request_pending_doa(
@@ -189,7 +309,7 @@ def unlock_doa(
     """Verify Secret Key hash, mark doa as authorized, and return prayer content."""
     row = conn.execute(
         """
-        SELECT id, sender_name, category, doa_content, key_hash, status, expires_at
+        SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
         FROM doa
         WHERE id = ?
         """,
@@ -204,6 +324,13 @@ def unlock_doa(
     if not verify_secret_key(secret_key, row["key_hash"]):
         raise AuthorizationError("Secret Key tidak sah.")
 
+    sender_name = row["sender_name"]
+    doa_content = row["doa_content"]
+    if row["payload_encrypted"] and (sender_name == "[Tersulit]" or doa_content == "[Tersulit]"):
+        decrypted_payload = decrypt_doa_payload(row["payload_encrypted"], secret_key, row["id"])
+        sender_name = decrypted_payload["sender_name"] or sender_name
+        doa_content = decrypted_payload["doa_content"] or doa_content
+
     now_iso = _iso(_utc_now())
     conn.execute(
         """
@@ -215,9 +342,9 @@ def unlock_doa(
     )
     return {
         "id": row["id"],
-        "sender_name": row["sender_name"],
+        "sender_name": sender_name,
         "category": row["category"],
-        "doa_content": row["doa_content"],
+        "doa_content": doa_content,
         "status": "authorized",
         "authorized_at": now_iso,
     }
@@ -228,7 +355,7 @@ def complete_doa(
     doa_id: str,
     secret_key: str,
 ) -> dict[str, str]:
-    """Mark an authorized doa as completed after verifying Secret Key."""
+    """Mark a doa as completed after verifying Secret Key."""
     row = conn.execute(
         "SELECT id, key_hash, status FROM doa WHERE id = ?",
         (doa_id.strip(),),
@@ -237,17 +364,17 @@ def complete_doa(
         raise DoaNotFoundError("Rekod doa tidak ditemui.")
     if not verify_secret_key(secret_key, row["key_hash"]):
         raise AuthorizationError("Secret Key tidak sah.")
-    if row["status"] == "pending":
-        raise AuthorizationError("Doa perlu dibuka terlebih dahulu sebelum ditanda selesai.")
 
     now_iso = _iso(_utc_now())
     conn.execute(
         """
         UPDATE doa
-        SET status = 'completed', read_at = COALESCE(read_at, ?)
+        SET status = 'completed',
+            authorized_at = COALESCE(authorized_at, ?),
+            read_at = COALESCE(read_at, ?)
         WHERE id = ?
         """,
-        (now_iso, row["id"]),
+        (now_iso, now_iso, row["id"]),
     )
     return {"id": row["id"], "status": "completed", "read_at": now_iso}
 
@@ -313,6 +440,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Write JSON result to a protected file instead of stdout",
     )
+    parser.add_argument(
+        "--feed-file",
+        type=Path,
+        default=None,
+        help="Optional path to export sanitized pending doa JSON feed (e.g. data/pending-doa.json)",
+    )
+    parser.add_argument(
+        "--feed-limit",
+        type=int,
+        default=DEFAULT_FEED_LIMIT,
+        help="Maximum pending records to export in feed (default: 5)",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -324,8 +463,13 @@ def main(argv: list[str] | None = None) -> int:
     p_submit.add_argument("--phone", required=True)
     p_submit.add_argument("--content", required=True)
     p_submit.add_argument("--category", default="Umum")
+    p_submit.add_argument("--id", dest="doa_id", default=None)
+    p_submit.add_argument("--key-hash", default=None)
+    p_submit.add_argument("--payload-encrypted", default=None)
 
     sub.add_parser("request", help="Request one pending doa")
+
+    sub.add_parser("export-feed", help="Export sanitized pending doa feed JSON")
 
     p_unlock = sub.add_parser("unlock", help="Unlock a doa with Secret Key")
     p_unlock.add_argument("--id", required=True)
@@ -342,14 +486,48 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    def _maybe_export_feed(conn: sqlite3.Connection, key_bytes: bytes) -> None:
+        if args.feed_file is not None:
+            export_pending_feed(
+                conn,
+                key_bytes,
+                output_path=args.feed_file,
+                limit=args.feed_limit,
+            )
+
     if args.command == "init":
         initialize_database(enc_path=args.db, overwrite=args.overwrite)
+        if args.feed_file is not None:
+            key = load_key()
+            with encrypted_db_session(enc_path=args.db, read_only=True) as conn:
+                _maybe_export_feed(conn, key)
         _write_json_output({"status": "initialized", "db": str(args.db)}, args.output_file)
         return 0
 
     if args.command == "verify":
         stats = verify_encrypted_database(enc_path=args.db)
         _write_json_output(stats, args.output_file)
+        return 0
+
+    if args.command == "export-feed":
+        key = load_key()
+        feed_target = args.feed_file or DEFAULT_FEED_PATH
+        with encrypted_db_session(enc_path=args.db, read_only=True) as conn:
+            feed = export_pending_feed(
+                conn,
+                key,
+                output_path=feed_target,
+                limit=args.feed_limit,
+            )
+        _write_json_output(
+            {
+                "status": "exported",
+                "feed_file": str(feed_target),
+                "total_pending": feed["total_pending"],
+                "exported_items": len(feed["items"]),
+            },
+            args.output_file,
+        )
         return 0
 
     if args.command == "submit":
@@ -362,7 +540,11 @@ def main(argv: list[str] | None = None) -> int:
                 sender_phone=args.phone,
                 doa_content=args.content,
                 category=args.category,
+                doa_id=args.doa_id or None,
+                key_hash=args.key_hash or None,
+                payload_encrypted=args.payload_encrypted or None,
             )
+            _maybe_export_feed(conn, key)
         _write_json_output(res, args.output_file)
         return 0
 
@@ -374,20 +556,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "unlock":
+        key = load_key() if args.feed_file is not None else b""
         with encrypted_db_session(enc_path=args.db) as conn:
             res = unlock_doa(conn, doa_id=args.id, secret_key=args.key)
+            if args.feed_file is not None:
+                _maybe_export_feed(conn, key)
         _write_json_output(res, args.output_file)
         return 0
 
     if args.command == "complete":
+        key = load_key() if args.feed_file is not None else b""
         with encrypted_db_session(enc_path=args.db) as conn:
             res = complete_doa(conn, doa_id=args.id, secret_key=args.key)
+            if args.feed_file is not None:
+                _maybe_export_feed(conn, key)
         _write_json_output(res, args.output_file)
         return 0
 
     if args.command == "maintain":
+        key = load_key() if args.feed_file is not None else b""
         with encrypted_db_session(enc_path=args.db) as conn:
             cleanup = maintain_database(conn, completed_retention_days=args.completed_days)
+            if args.feed_file is not None:
+                _maybe_export_feed(conn, key)
         stats = verify_encrypted_database(enc_path=args.db)
         _write_json_output({**cleanup, **stats}, args.output_file)
         return 0

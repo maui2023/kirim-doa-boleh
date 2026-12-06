@@ -50,11 +50,11 @@ jobs:
           INPUT_ACTION: ${{ inputs.action }}
         run: |
           if [ "$INPUT_ACTION" = "complete" ]; then
-            python -m backend.doa_service --output-file .tmp-result/unlock-result.json complete \
+            python -m backend.doa_service --feed-file data/pending-doa.json --output-file .tmp-result/unlock-result.json complete \
               --id "$INPUT_DOA_ID" \
               --key "$INPUT_SECRET_KEY"
           else
-            python -m backend.doa_service --output-file .tmp-result/unlock-result.json unlock \
+            python -m backend.doa_service --feed-file data/pending-doa.json --output-file .tmp-result/unlock-result.json unlock \
               --id "$INPUT_DOA_ID" \
               --key "$INPUT_SECRET_KEY"
           fi
@@ -75,8 +75,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doa.db.enc
+          git add doa.db.enc data/pending-doa.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(db): update doa authorization status"
-            git push
+            git commit -m "chore(db): update doa authorization status [skip ci]"
+            git pull --rebase origin main
+            git push origin main
           fi
