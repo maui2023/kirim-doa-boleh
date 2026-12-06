@@ -1,7 +1,7 @@
 import { AMALAN_HARIAN, DOA_CATEGORIES, DOA_TEMPLATES } from "./templates.js";
 import {
   completeDoaSimulation,
-  requestPendingDoaSimulation,
+  requestPendingDoaListSimulation,
   submitDoaSimulation,
   unlockDoaSimulation,
   validateMalaysianPhone
@@ -149,18 +149,43 @@ function initSubmitPage() {
   });
 }
 
+function formatDoaTimestamp(isoString) {
+  if (!isoString) {
+    return "";
+  }
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  try {
+    return date.toLocaleString("ms-MY", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return date.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
 function initReadPage() {
   const container = document.getElementById("readDoaContainer");
   if (!container) {
     return;
   }
 
+  const countLabel = document.getElementById("pendingCountLabel");
   const refreshBtn = document.getElementById("refreshPendingBtn");
   const emptyState = document.getElementById("noPendingDoaCard");
+  const pendingListSection = document.getElementById("pendingDoaListSection");
+  const pendingListEl = document.getElementById("pendingDoaList");
   const pendingCard = document.getElementById("pendingDoaCard");
   const refBadge = document.getElementById("pendingDoaRef");
   const catBadge = document.getElementById("pendingDoaCategory");
+  const phoneEl = document.getElementById("pendingDoaPhone");
   const demoHint = document.getElementById("demoKeyHint");
+  const demoKeyCode = document.getElementById("demoKeyCode");
   const whatsappBtn = document.getElementById("requestWhatsappBtn");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
@@ -170,31 +195,187 @@ function initReadPage() {
   const unlockedContent = document.getElementById("unlockedDoaContent");
   const completeBtn = document.getElementById("markCompletedBtn");
 
+  let pendingItems = [];
   let activeDoaId = null;
   let activeSecretKey = null;
 
+  function highlightActiveQueueItem() {
+    if (!pendingListEl) {
+      return;
+    }
+    const cards = pendingListEl.querySelectorAll("[data-doa-id]");
+    cards.forEach((card) => {
+      const isSelected = card.getAttribute("data-doa-id") === activeDoaId;
+      card.classList.toggle("active", isSelected);
+      card.setAttribute("aria-current", isSelected ? "true" : "false");
+    });
+  }
+
+  function selectPendingDoa(pending, { scrollToUnlock = false } = {}) {
+    if (!pending) {
+      return;
+    }
+    if (activeDoaId !== pending.id) {
+      activeSecretKey = null;
+      secretKeyInput.value = "";
+      unlockedCard.classList.add("d-none");
+    }
+
+    activeDoaId = pending.id;
+    pendingCard.classList.remove("d-none");
+    refBadge.textContent = `Rujukan: ${pending.id.slice(0, 8).toUpperCase()}`;
+    catBadge.textContent = pending.category;
+    if (phoneEl) {
+      phoneEl.textContent = pending.sender_phone_display || "-";
+    }
+    whatsappBtn.href = pending.whatsapp_url;
+
+    if (pending.is_demo) {
+      if (demoKeyCode) {
+        demoKeyCode.textContent = pending.demo_key || "KRD-DEMO-2026";
+      }
+      demoHint.classList.remove("d-none");
+    } else {
+      demoHint.classList.add("d-none");
+    }
+
+    highlightActiveQueueItem();
+
+    if (scrollToUnlock) {
+      pendingCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      secretKeyInput?.focus();
+    }
+  }
+
+  function createQueueItemElement(item, index) {
+    const card = document.createElement("article");
+    card.className = "doa-queue-item";
+    card.setAttribute("data-doa-id", item.id);
+    card.tabIndex = 0;
+
+    const topRow = document.createElement("div");
+    topRow.className = "d-flex justify-content-between align-items-center gap-2 mb-1";
+
+    const leftBadges = document.createElement("div");
+    leftBadges.className = "d-flex align-items-center gap-1 flex-wrap";
+
+    const refEl = document.createElement("span");
+    refEl.className = "badge text-bg-dark";
+    refEl.textContent = `#${index + 1} • ${item.id.slice(0, 8).toUpperCase()}`;
+    leftBadges.appendChild(refEl);
+
+    if (item.is_demo) {
+      const demoBadge = document.createElement("span");
+      demoBadge.className = "badge rounded-pill badge-simulasi";
+      demoBadge.textContent = "Demo";
+      leftBadges.appendChild(demoBadge);
+    }
+
+    const catEl = document.createElement("span");
+    catEl.className = "badge rounded-pill text-bg-light border";
+    catEl.textContent = item.category;
+
+    topRow.append(leftBadges, catEl);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "d-flex justify-content-between align-items-center flex-wrap gap-1 small text-secondary mb-2";
+
+    const phoneWrap = document.createElement("span");
+    const phoneIcon = document.createElement("i");
+    phoneIcon.className = "bi bi-telephone me-1";
+    phoneWrap.appendChild(phoneIcon);
+    const phoneText = document.createElement("strong");
+    phoneText.textContent = item.sender_phone_display || "-";
+    phoneWrap.append("No. Pengirim: ", phoneText);
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "text-muted";
+    timeEl.textContent = formatDoaTimestamp(item.created_at);
+
+    metaRow.append(phoneWrap, timeEl);
+
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "d-flex flex-wrap gap-2";
+
+    const waLink = document.createElement("a");
+    waLink.href = item.whatsapp_url;
+    waLink.target = "_blank";
+    waLink.rel = "noopener noreferrer";
+    waLink.className =
+      "btn btn-sm btn-krd-secondary btn-doa-action flex-fill d-flex align-items-center justify-content-center gap-1";
+    const waIcon = document.createElement("i");
+    waIcon.className = "bi bi-whatsapp";
+    const waLabel = document.createElement("span");
+    waLabel.textContent = "Mohon Key (WhatsApp)";
+    waLink.append(waIcon, waLabel);
+    waLink.addEventListener("click", (event) => {
+      event.stopPropagation();
+      selectPendingDoa(item);
+    });
+
+    const keyBtn = document.createElement("button");
+    keyBtn.type = "button";
+    keyBtn.className =
+      "btn btn-sm btn-krd-outline btn-doa-action d-flex align-items-center justify-content-center gap-1 px-3";
+    const keyIcon = document.createElement("i");
+    keyIcon.className = "bi bi-key";
+    const keyLabel = document.createElement("span");
+    keyLabel.textContent = "Masukkan Key";
+    keyBtn.append(keyIcon, keyLabel);
+    keyBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      selectPendingDoa(item, { scrollToUnlock: true });
+    });
+
+    actionsRow.append(waLink, keyBtn);
+    card.append(topRow, metaRow, actionsRow);
+
+    card.addEventListener("click", () => selectPendingDoa(item));
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectPendingDoa(item);
+      }
+    });
+
+    return card;
+  }
+
+  function renderPendingList() {
+    if (!pendingListEl) {
+      return;
+    }
+    pendingListEl.innerHTML = "";
+    pendingItems.forEach((item, index) => {
+      pendingListEl.appendChild(createQueueItemElement(item, index));
+    });
+  }
+
   async function loadPending() {
     unlockedCard.classList.add("d-none");
-    const pending = await requestPendingDoaSimulation();
-    if (!pending) {
+    activeSecretKey = null;
+    pendingItems = await requestPendingDoaListSimulation(5);
+
+    if (pendingItems.length === 0) {
       activeDoaId = null;
+      if (countLabel) {
+        countLabel.textContent = "Tiada doa menunggu";
+      }
+      pendingListSection?.classList.add("d-none");
       pendingCard.classList.add("d-none");
       emptyState.classList.remove("d-none");
       return;
     }
 
-    activeDoaId = pending.id;
-    emptyState.classList.add("d-none");
-    pendingCard.classList.remove("d-none");
-    refBadge.textContent = `Rujukan: ${pending.id.slice(0, 8).toUpperCase()}`;
-    catBadge.textContent = pending.category;
-    whatsappBtn.href = pending.whatsapp_url;
-
-    if (pending.is_demo) {
-      demoHint.classList.remove("d-none");
-    } else {
-      demoHint.classList.add("d-none");
+    if (countLabel) {
+      countLabel.textContent = `Menunjukkan ${pendingItems.length} doa menunggu`;
     }
+    emptyState.classList.add("d-none");
+    pendingListSection?.classList.remove("d-none");
+    renderPendingList();
+
+    const selected = pendingItems.find((item) => item.id === activeDoaId) || pendingItems[0];
+    selectPendingDoa(selected);
   }
 
   refreshBtn?.addEventListener("click", loadPending);
@@ -213,6 +394,7 @@ function initReadPage() {
       unlockedCategory.textContent = unlocked.category;
       unlockedContent.textContent = unlocked.doa_content;
       unlockedCard.classList.remove("d-none");
+      unlockedCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
       showToast("Doa berjaya dibuka. Semoga Allah memakbulkan doa ini.", "success");
     } catch (err) {
       showToast(err.message || "Secret Key tidak sah.", "danger");
