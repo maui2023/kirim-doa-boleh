@@ -193,3 +193,30 @@ test("Client WebCrypto (assets/js/doa.js) integrates end-to-end with Worker D1 A
   const feedAfter = await clientDoa.fetchPendingDoaFeed();
   assert.equal(feedAfter.total_pending, 0);
 });
+
+test("Worker handles CORS preflight and extensionless/root asset paths without redirects", async () => {
+  const env = createEnv();
+
+  const preflight = await worker.fetch(
+    new Request("https://kirim-doa-boleh.mauisabily.workers.dev/api/submit", { method: "OPTIONS" }),
+    env
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+
+  const rootRes = await worker.fetch(new Request("https://kirim-doa-boleh.mauisabily.workers.dev/"), env);
+  assert.equal(await rootRes.text(), "ASSET:/index.html");
+
+  const extlessRes = await worker.fetch(
+    new Request("https://kirim-doa-boleh.mauisabily.workers.dev/pages/submit-doa"),
+    env
+  );
+  assert.equal(await extlessRes.text(), "ASSET:/pages/submit-doa.html");
+
+  const htmlRes = await worker.fetch(
+    new Request("https://kirim-doa-boleh.mauisabily.workers.dev/pages/submit-doa.html"),
+    env
+  );
+  assert.equal(await htmlRes.text(), "ASSET:/pages/submit-doa.html");
+});
+

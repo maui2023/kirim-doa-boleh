@@ -6,10 +6,12 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "html_handling": "drop-trailing-slash",
+    "html_handling": "none",
     "not_found_handling": "none",
     "run_worker_first": [
-      "/api/*"
+      "/api/*",
+      "/",
+      "/pages/*"
     ]
   },
   "d1_databases": [

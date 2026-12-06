@@ -30,12 +30,19 @@ class HttpError extends Error {
   }
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type"
+};
+
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-store",
+      ...CORS_HEADERS
     }
   });
 }
@@ -311,11 +318,14 @@ async function handleHealth(env) {
       dbOk = false;
     }
   }
+  const hasKeyProp = typeof env.DOA_ENCRYPTION_KEY === "string";
+  const keyNonEmpty = hasKeyProp && env.DOA_ENCRYPTION_KEY.trim().length > 0;
   return jsonResponse({
-    ok: dbOk && Boolean(env.DOA_ENCRYPTION_KEY),
+    ok: dbOk && keyNonEmpty,
     db_bound: Boolean(env.DB),
     db_ready: dbOk,
-    encryption_key_configured: Boolean(env.DOA_ENCRYPTION_KEY),
+    encryption_key_configured: keyNonEmpty,
+    encryption_key_empty: hasKeyProp && !keyNonEmpty,
     runtime: "cloudflare-d1"
   });
 }
@@ -552,6 +562,9 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/api/")) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: CORS_HEADERS });
+      }
       try {
         if (request.method === "GET" && url.pathname === "/api/health") {
           return await handleHealth(env);
@@ -578,6 +591,15 @@ export default {
     }
 
     if (env.ASSETS) {
+      let targetUrl = url;
+      if (url.pathname === "/") {
+        targetUrl = new URL("/index.html", url);
+      } else if (url.pathname.startsWith("/pages/") && !url.pathname.endsWith(".html")) {
+        targetUrl = new URL(`${url.pathname.replace(/\/+$/, "")}.html`, url);
+      }
+      if (targetUrl !== url) {
+        return env.ASSETS.fetch(new Request(targetUrl.toString(), request));
+      }
       return env.ASSETS.fetch(request);
     }
 

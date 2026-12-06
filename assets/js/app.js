@@ -82,6 +82,11 @@ function initSubmitPage() {
       if (health.ok) {
         statusTextEl.textContent =
           "Disambungkan ke pangkalan data Cloudflare D1. Kandungan doa disulitkan dengan AES-256-GCM dan boleh terus dilihat oleh pembaca lain.";
+      } else if (health.encryption_key_empty) {
+        statusBannerEl.classList.remove("alert-light");
+        statusBannerEl.classList.add("alert-warning");
+        statusTextEl.textContent =
+          "DOA_ENCRYPTION_KEY telah didaftarkan tetapi nilainya kosong. Sila muat naik semula nilai kunci dengan npx wrangler secret put DOA_ENCRYPTION_KEY.";
       } else if (!health.encryption_key_configured) {
         statusBannerEl.classList.remove("alert-light");
         statusBannerEl.classList.add("alert-warning");

@@ -1,4 +1,4 @@
-const CACHE_NAME = "kirim-doa-public-v4";
+const CACHE_NAME = "kirim-doa-public-v5";
 
 // Only public static assets, templates, and Amalan Harian are cached.
 // NEVER cache Secret Keys, private user records, decrypted doa, or /api/* responses.

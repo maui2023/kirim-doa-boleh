@@ -3,6 +3,7 @@
 .gitignore
 .miqa
 .pytest_cache
+.wrangler
 __pycache__
 backend
 data

@@ -183,13 +183,48 @@ export async function decryptDoaPayload(token, secretKey, doaId) {
   }
 }
 
-function apiUrl(path) {
-  const base = (APP_CONFIG.apiBasePath || "/api").replace(/\/+$/, "");
+let resolvedApiBasePromise = null;
+
+async function resolveApiBaseUrl() {
+  const localBase = (APP_CONFIG.apiBasePath || "/api").replace(/\/+$/, "");
+  const remoteBase = `${(APP_CONFIG.appDomain || "").replace(/\/+$/, "")}${localBase}`;
+
+  if (typeof window === "undefined" || !window.location) {
+    return localBase;
+  }
+
+  const host = window.location.hostname || "";
+  if (host.endsWith(".workers.dev") || window.location.origin === APP_CONFIG.appDomain) {
+    return localBase;
+  }
+
+  if (!resolvedApiBasePromise) {
+    resolvedApiBasePromise = (async () => {
+      if (window.location.protocol !== "file:") {
+        try {
+          const probe = await fetch(`${localBase}/health`, { cache: "no-store" });
+          const contentType = probe.headers.get("content-type") || "";
+          if (contentType.includes("application/json")) {
+            return localBase;
+          }
+        } catch {
+          // Local API unavailable; fall back to deployed Cloudflare Workers endpoint.
+        }
+      }
+      return APP_CONFIG.appDomain ? remoteBase : localBase;
+    })();
+  }
+  return resolvedApiBasePromise;
+}
+
+async function apiUrl(path) {
+  const base = await resolveApiBaseUrl();
   return `${base}${path}`;
 }
 
 export async function checkApiHealth() {
-  const resp = await fetch(apiUrl("/health"), { cache: "no-store" });
+  const url = await apiUrl("/health");
+  const resp = await fetch(url, { cache: "no-store" });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(data.error || `API tidak tersedia (${resp.status}).`);
@@ -198,7 +233,8 @@ export async function checkApiHealth() {
 }
 
 export async function fetchPendingDoaFeed() {
-  const resp = await fetch(`${apiUrl("/pending")}?_t=${Date.now()}`, { cache: "no-store" });
+  const url = await apiUrl("/pending");
+  const resp = await fetch(`${url}?_t=${Date.now()}`, { cache: "no-store" });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(data.error || `Gagal memuatkan senarai doa dari pangkalan data D1 (${resp.status}).`);
@@ -226,16 +262,20 @@ export async function unlockPendingDoa(pendingItem, secretKey) {
   );
 
   // Notify backend asynchronously to record authorized_at timestamp without blocking display.
-  fetch(apiUrl("/unlock"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      doa_id: pendingItem.id,
-      secret_key: (secretKey || "").trim().toUpperCase()
-    })
-  }).catch(() => {
-    // Non-fatal if background audit update fails offline.
-  });
+  apiUrl("/unlock")
+    .then((url) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          doa_id: pendingItem.id,
+          secret_key: (secretKey || "").trim().toUpperCase()
+        })
+      })
+    )
+    .catch(() => {
+      // Non-fatal if background audit update fails offline.
+    });
 
   return {
     id: pendingItem.id,
@@ -265,7 +305,8 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
   const keyHash = await sha256Hex(secretKey);
   const payloadEncrypted = await encryptDoaPayload(name, content, secretKey, doaId);
 
-  const resp = await fetch(apiUrl("/submit"), {
+  const url = await apiUrl("/submit");
+  const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -298,7 +339,8 @@ export async function completeDoa(doaId, secretKey) {
     throw new Error("ID doa dan Secret Key wajib diisi.");
   }
 
-  const resp = await fetch(apiUrl("/complete"), {
+  const url = await apiUrl("/complete");
+  const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
