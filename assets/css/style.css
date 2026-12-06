@@ -1,0 +1,199 @@
+:root {
+  --krd-primary: #173C32;
+  --krd-primary-dark: #102B24;
+  --krd-secondary: #D6B879;
+  --krd-secondary-soft: #F3E9D2;
+  --krd-bg: #F7F5EF;
+  --krd-surface: #FFFFFF;
+  --krd-text: #1E2421;
+  --krd-muted: #5C6660;
+  --krd-border: #E5E0D3;
+  --krd-radius: 16px;
+  --krd-shadow: 0 6px 20px rgba(23, 60, 50, 0.07);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--krd-bg);
+  color: var(--krd-text);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.6;
+  padding-bottom: 88px;
+  margin: 0;
+}
+
+.app-header {
+  background-color: var(--krd-primary);
+  color: #FFFFFF;
+  border-bottom: 3px solid var(--krd-secondary);
+}
+
+.app-header .brand-subtitle {
+  color: var(--krd-secondary);
+  font-size: 0.85rem;
+}
+
+.app-container {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.krd-card {
+  background-color: var(--krd-surface);
+  border: 1px solid var(--krd-border);
+  border-radius: var(--krd-radius);
+  box-shadow: var(--krd-shadow);
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.hero-image-wrap {
+  border-radius: var(--krd-radius);
+  overflow: hidden;
+  box-shadow: var(--krd-shadow);
+  border: 1px solid var(--krd-border);
+  background-color: var(--krd-primary);
+}
+
+.hero-image-wrap img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.btn-krd-primary {
+  background-color: var(--krd-primary);
+  border-color: var(--krd-primary);
+  color: #FFFFFF;
+  min-height: 48px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+
+.btn-krd-primary:hover,
+.btn-krd-primary:focus {
+  background-color: var(--krd-primary-dark);
+  border-color: var(--krd-primary-dark);
+  color: #FFFFFF;
+}
+
+.btn-krd-secondary {
+  background-color: var(--krd-secondary);
+  border-color: var(--krd-secondary);
+  color: #17241E;
+  min-height: 48px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+
+.btn-krd-secondary:hover,
+.btn-krd-secondary:focus {
+  background-color: #C7A663;
+  border-color: #C7A663;
+  color: #17241E;
+}
+
+.btn-krd-outline {
+  border: 1.5px solid var(--krd-primary);
+  color: var(--krd-primary);
+  background-color: #FFFFFF;
+  min-height: 48px;
+  font-weight: 600;
+  border-radius: 12px;
+}
+
+.btn-krd-outline:hover,
+.btn-krd-outline:focus {
+  background-color: #EEF3F1;
+  color: var(--krd-primary-dark);
+}
+
+.arabic-text {
+  font-family: "Noto Naskh Arabic", "Amiri", serif;
+  font-size: 1.55rem;
+  line-height: 2.15;
+  direction: rtl;
+  text-align: right;
+  color: var(--krd-primary);
+}
+
+.secret-key-box {
+  background-color: var(--krd-secondary-soft);
+  border: 2px dashed var(--krd-primary);
+  border-radius: 12px;
+  padding: 1rem;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--krd-primary-dark);
+}
+
+.badge-simulasi {
+  background-color: var(--krd-secondary-soft);
+  color: #4A3912;
+  border: 1px solid var(--krd-secondary);
+  font-weight: 600;
+}
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1030;
+  background-color: #FFFFFF;
+  border-top: 1px solid var(--krd-border);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.06);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+.bottom-nav a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 62px;
+  padding: 0.45rem 0.25rem;
+  text-decoration: none;
+  color: var(--krd-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  gap: 0.15rem;
+}
+
+.bottom-nav a i {
+  font-size: 1.25rem;
+}
+
+.bottom-nav a.active {
+  color: var(--krd-primary);
+  font-weight: 700;
+  border-top: 3px solid var(--krd-primary);
+}
+
+.form-control,
+.form-select {
+  border-radius: 12px;
+  border-color: var(--krd-border);
+  min-height: 46px;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--krd-primary);
+  box-shadow: 0 0 0 0.2rem rgba(23, 60, 50, 0.15);
+}
+
+.counter-btn {
+  min-width: 48px;
+  min-height: 44px;
+  border-radius: 10px;
+}

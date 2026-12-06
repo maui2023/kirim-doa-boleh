@@ -2,8 +2,8 @@
 
 Aplikasi Web Progresif (PWA) mudah alih (*mobile-first*) yang ringan untuk membolehkan pengguna menghantar doa peribadi supaya dapat dibacakan oleh jemaah yang sedang beribadah di hadapan Kaabah.
 
-> [!NOTE]
-> Dokumen ini dibina berdasarkan spesifikasi projek dalam [idea.md](idea.md). Setakat ini, repositori ini berada pada peringkat spesifikasi awal sebelum pelaksanaan kod sumber penuh.
+> [!TIP]
+> Kod sumber penuh PWA, modul backend Python (`AES-256-GCM` + SQLite3), ujian unit, dan 5 aliran kerja GitHub Actions telah siap dibina. Langkah seterusnya di GitHub ialah menjalankan workflow **Initialize Database** (`initialize-database.yml`) melalui tab **Actions** dan mengaktifkan **GitHub Pages**.
 
 ---
 

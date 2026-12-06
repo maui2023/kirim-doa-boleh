@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#173C32">
+  <title>Kirim Doa — Hantar Doa</title>
+  <link rel="manifest" href="../manifest.json">
+  <link rel="icon" type="image/png" href="../assets/icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/style.css" rel="stylesheet">
+</head>
+<body>
+  <header class="app-header py-3 px-3">
+    <div class="app-container py-0 d-flex justify-content-between align-items-center">
+      <div>
+        <h1 class="h5 fw-bold mb-0">Kirim Doa</h1>
+        <p class="brand-subtitle mb-0">Titipkan Doa Peribadi Anda</p>
+      </div>
+      <span class="badge rounded-pill badge-simulasi">Mod Simulasi</span>
+    </div>
+  </header>
+
+  <main class="app-container">
+    <div class="alert alert-light border small mb-3" role="note">
+      <i class="bi bi-shield-lock text-success me-1"></i>
+      <strong>Mod Simulasi Tempatan:</strong> Laman statik GitHub Pages tidak menyimpan token GitHub. Rekod demo disimpan sementara dalam sesi pelayar anda, manakala pemprosesan pangkalan data sebenar (`doa.db.enc`) dijalankan oleh pentadbir melalui GitHub Actions.
+    </div>
+
+    <section id="secretKeyResultCard" class="krd-card d-none border-success">
+      <div class="d-flex align-items-center gap-2 mb-2 text-success">
+        <i class="bi bi-check-circle-fill fs-4"></i>
+        <h2 class="h6 fw-bold mb-0">Doa Anda Telah Direkodkan</h2>
+      </div>
+      <p class="small text-secondary mb-2">
+        Simpan <strong>Secret Key</strong> di bawah dan berikan hanya kepada pembaca sah yang menghubungi anda melalui WhatsApp. Kunci ini <strong>tidak akan dipaparkan semula</strong>.
+      </p>
+      <div id="generatedSecretKey" class="secret-key-box mb-3">KRD-XXXX-XXXX</div>
+      <button id="copySecretKeyBtn" type="button" class="btn btn-krd-secondary w-100">
+        <i class="bi bi-clipboard-check me-1"></i> Salin Secret Key
+      </button>
+    </section>
+
+    <section class="krd-card">
+      <form id="submitDoaForm" novalidate>
+        <div class="mb-3">
+          <label for="senderName" class="form-label fw-semibold">Nama Pengirim <span class="text-danger">*</span></label>
+          <input type="text" class="form-control" id="senderName" maxlength="100" placeholder="Contoh: Ahmad bin Abdullah" required>
+        </div>
+
+        <div class="mb-3">
+          <label for="senderPhone" class="form-label fw-semibold">Nombor WhatsApp (Malaysia) <span class="text-danger">*</span></label>
+          <input type="tel" class="form-control" id="senderPhone" placeholder="Contoh: 0123456789" required>
+          <div class="form-text">Digunakan oleh pembaca untuk memohon keizinan melalui WhatsApp.</div>
+        </div>
+
+        <div class="mb-3">
+          <label for="doaCategory" class="form-label fw-semibold">Kategori Doa</label>
+          <select class="form-select" id="doaCategory"></select>
+        </div>
+
+        <div class="mb-3">
+          <label for="doaTemplate" class="form-label fw-semibold">Pilih Templat Doa (Pilihan)</label>
+          <select class="form-select" id="doaTemplate">
+            <option value="">— Tulis doa sendiri atau pilih templat —</option>
+          </select>
+        </div>
+
+        <div class="mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <label for="doaContent" class="form-label fw-semibold mb-0">Kandungan Doa <span class="text-danger">*</span></label>
+            <span id="doaCharCount" class="small text-muted">0 / 2000 aksara</span>
+          </div>
+          <textarea class="form-control" id="doaContent" rows="5" maxlength="2000" placeholder="Tuliskan doa peribadi anda di sini..." required></textarea>
+        </div>
+
+        <button type="submit" class="btn btn-krd-primary w-100">
+          <i class="bi bi-send me-1"></i> Hantar Doa
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Confirmation Modal -->
+  <div class="modal fade" id="confirmSubmitModal" tabindex="-1" aria-labelledby="confirmSubmitLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content rounded-4">
+        <div class="modal-header">
+          <h2 class="modal-title h6 fw-bold" id="confirmSubmitLabel">Sahkan Kiriman Doa</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small mb-2">Adakah anda pasti ingin menghantar doa ini? Anda akan menerima satu <strong>Secret Key</strong> unik selepas pengesahan.</p>
+          <p id="confirmSummary" class="small text-muted mb-0"></p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Semak Semula</button>
+          <button type="button" id="confirmSubmitBtn" class="btn btn-krd-primary px-4">Ya, Hantar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container position-fixed top-0 end-0 p-3">
+    <div id="appToast" class="toast align-items-center border-0" role="alert" aria-live="assertive" aria-atomic="true">
+      <div class="d-flex">
+        <div id="appToastBody" class="toast-body"></div>
+        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Tutup"></button>
+      </div>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" aria-label="Navigasi Utama">
+    <a href="../index.html">
+      <i class="bi bi-house-door"></i>
+      <span>Utama</span>
+    </a>
+    <a href="./submit-doa.html" class="active" aria-current="page">
+      <i class="bi bi-send-plus-fill"></i>
+      <span>Kirim Doa</span>
+    </a>
+    <a href="./read-doa.html">
+      <i class="bi bi-envelope-open-heart"></i>
+      <span>Baca Doa</span>
+    </a>
+    <a href="./amalan.html">
+      <i class="bi bi-journal-bookmark"></i>
+      <span>Amalan</span>
+    </a>
+  </nav>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script type="module" src="../assets/js/app.js"></script>
+</body>
+</html>

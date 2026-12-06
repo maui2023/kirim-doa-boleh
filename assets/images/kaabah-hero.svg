@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" role="img" aria-label="Ilustrasi Kaabah dan Masjidil Haram">
+  <defs>
+    <linearGradient id="skyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#173C32" />
+      <stop offset="65%" stop-color="#1F4E42" />
+      <stop offset="100%" stop-color="#285E4F" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C2A05C" />
+      <stop offset="50%" stop-color="#E7CD91" />
+      <stop offset="100%" stop-color="#C2A05C" />
+    </linearGradient>
+    <linearGradient id="kaabahLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#232629" />
+      <stop offset="100%" stop-color="#111315" />
+    </linearGradient>
+    <linearGradient id="kaabahRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#17191B" />
+      <stop offset="100%" stop-color="#0B0C0D" />
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="420" fill="url(#skyGrad)" rx="24" />
+
+  <!-- Subtle stars -->
+  <circle cx="110" cy="68" r="2.2" fill="#D6B879" opacity="0.85" />
+  <circle cx="200" cy="48" r="1.5" fill="#F7F5EF" opacity="0.6" />
+  <circle cx="640" cy="64" r="2.2" fill="#D6B879" opacity="0.85" />
+  <circle cx="710" cy="95" r="1.6" fill="#F7F5EF" opacity="0.55" />
+  <circle cx="555" cy="44" r="1.5" fill="#F7F5EF" opacity="0.5" />
+
+  <!-- Crescent moon -->
+  <path d="M676 58a24 24 0 1 0 24 38 20 20 0 1 1-24-38z" fill="#D6B879" opacity="0.92" />
+
+  <!-- Distant mosque arches -->
+  <path d="M0 320 Q80 265 160 320 Q240 265 320 320 Q400 265 480 320 Q560 265 640 320 Q720 265 800 320 L800 420 L0 420 Z" fill="#133129" opacity="0.65" />
+
+  <!-- Marble courtyard floor -->
+  <rect x="0" y="325" width="800" height="95" fill="#EFECE2" />
+  <line x1="0" y1="325" x2="800" y2="325" stroke="#D6B879" stroke-width="2" opacity="0.7" />
+  <ellipse cx="400" cy="348" rx="195" ry="22" fill="#E3DEC9" />
+
+  <!-- Kaabah 3D isometric-style structure -->
+  <polygon points="400,132 515,172 515,342 400,358" fill="url(#kaabahRight)" />
+  <polygon points="400,132 285,172 285,342 400,358" fill="url(#kaabahLeft)" />
+  <polygon points="400,118 515,158 400,192 285,158" fill="#202326" />
+
+  <!-- Kiswah Gold Band (Hizam) -->
+  <polygon points="285,204 400,228 400,248 285,224" fill="url(#goldGrad)" />
+  <polygon points="400,228 515,204 515,224 400,248" fill="url(#goldGrad)" opacity="0.9" />
+
+  <!-- Kaabah Door -->
+  <polygon points="435,256 470,248 470,334 435,340" fill="url(#goldGrad)" />
+  <polygon points="440,262 465,256 465,328 440,333" fill="#B69148" />
+
+  <!-- Hijr Ismail subtle arc -->
+  <path d="M238 338 Q228 362 285 352" fill="none" stroke="#D6B879" stroke-width="5" stroke-linecap="round" opacity="0.85" />
+</svg>
