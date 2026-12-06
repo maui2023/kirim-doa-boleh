@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+import worker from "../src/worker.js";
+
+if (!globalThis.crypto) {
+  globalThis.crypto = webcrypto;
+}
+
+/**
+ * Minimal D1-compatible wrapper around Node's built-in SQLite engine (DatabaseSync).
+ */
+function createD1Database() {
+  const sqlite = new DatabaseSync(":memory:");
+  const migrationSql = readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8");
+  sqlite.exec(migrationSql);
+
+  return {
+    prepare(sql) {
+      let boundArgs = [];
+      const stmtApi = {
+        bind(...args) {
+          boundArgs = args;
+          return stmtApi;
+        },
+        async first() {
+          const stmt = sqlite.prepare(sql);
+          const row = stmt.get(...boundArgs);
+          return row === undefined ? null : row;
+        },
+        async all() {
+          const stmt = sqlite.prepare(sql);
+          const results = stmt.all(...boundArgs);
+          return { results };
+        },
+        async run() {
+          const stmt = sqlite.prepare(sql);
+          const info = stmt.run(...boundArgs);
+          return { success: true, meta: { changes: info.changes } };
+        }
+      };
+      return stmtApi;
+    }
+  };
+}
+
+function createEnv(overrides = {}) {
+  return {
+    DB: createD1Database(),
+    DOA_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+    ASSETS: {
+      async fetch(req) {
+        return new Response(`ASSET:${new URL(req.url).pathname}`, { status: 200 });
+      }
+    },
+    ...overrides
+  };
+}
+
+test("GET /api/health checks D1 binding and DOA_ENCRYPTION_KEY", async () => {
+  const envOk = createEnv();
+  const resOk = await worker.fetch(new Request("https://example.workers.dev/api/health"), envOk);
+  assert.equal(resOk.status, 200);
+  const bodyOk = await resOk.json();
+  assert.equal(bodyOk.ok, true);
+  assert.equal(bodyOk.runtime, "cloudflare-d1");
+
+  const envMissingKey = createEnv({ DOA_ENCRYPTION_KEY: "" });
+  const resMissing = await worker.fetch(new Request("https://example.workers.dev/api/health"), envMissingKey);
+  const bodyMissing = await resMissing.json();
+  assert.equal(bodyMissing.ok, false);
+  assert.equal(bodyMissing.encryption_key_configured, false);
+});
+
+test("D1 worker API handles submit, 5-item pending list, unlock, complete, and privacy", async () => {
+  const env = createEnv();
+  const submitted = [];
+
+  for (let i = 0; i < 6; i += 1) {
+    const req = new Request("https://example.workers.dev/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sender_name: `Pengirim ${i}`,
+        sender_phone: `012345678${i}`,
+        category: "Keluarga",
+        doa_content: `Kandungan doa rahsia ${i}`
+      })
+    });
+    const res = await worker.fetch(req, env);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(data.id);
+    assert.match(data.secret_key, /^KRD-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+    submitted.push(data);
+  }
+
+  // Pending feed returns max 5 items, with encrypted payload and no plaintext PII
+  const pendingRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  assert.equal(pendingRes.status, 200);
+  const feed = await pendingRes.json();
+  assert.equal(feed.total_pending, 6);
+  assert.equal(feed.items.length, 5);
+
+  const firstItem = feed.items[0];
+  assert.equal("sender_name" in firstItem, false);
+  assert.equal("doa_content" in firstItem, false);
+  assert.equal("key_hash" in firstItem, false);
+  assert.ok(firstItem.sender_phone_display.startsWith("+60"));
+  assert.ok(firstItem.whatsapp_url.startsWith("https://wa.me/60"));
+  assert.ok(firstItem.payload_encrypted.length > 20);
+
+  // Wrong Secret Key rejected
+  const badUnlockRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: "KRD-WRONG-0000" })
+    }),
+    env
+  );
+  assert.equal(badUnlockRes.status, 403);
+
+  // Correct Secret Key unlocks
+  const goodUnlockRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: submitted[5].secret_key })
+    }),
+    env
+  );
+  assert.equal(goodUnlockRes.status, 200);
+  const unlocked = await goodUnlockRes.json();
+  assert.equal(unlocked.status, "authorized");
+  assert.equal(unlocked.sender_name, "Pengirim 5");
+  assert.equal(unlocked.doa_content, "Kandungan doa rahsia 5");
+
+  // Complete removes from pending list
+  const completeRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: submitted[5].secret_key })
+    }),
+    env
+  );
+  assert.equal(completeRes.status, 200);
+
+  const pendingAfterRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  const feedAfter = await pendingAfterRes.json();
+  assert.equal(feedAfter.total_pending, 5);
+  assert.equal(feedAfter.items.some((item) => item.id === submitted[5].id), false);
+});
+
+test("Client WebCrypto (assets/js/doa.js) integrates end-to-end with Worker D1 API", async () => {
+  const env = createEnv();
+
+  globalThis.window = {
+    crypto: webcrypto,
+    location: { protocol: "https:", hostname: "kirim-doa-boleh.mauisabily.workers.dev", pathname: "/pages/read-doa.html" }
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input).startsWith("/")
+      ? `https://kirim-doa-boleh.mauisabily.workers.dev${input}`
+      : String(input);
+    return worker.fetch(new Request(url, init), env);
+  };
+
+  const clientDoa = await import("../assets/js/doa.js");
+
+  const sub = await clientDoa.submitDoa({
+    senderName: "Khadijah",
+    senderPhone: "019-222 3344",
+    category: "Kesihatan",
+    doaContent: "Semoga dikurniakan kesembuhan sepenuhnya."
+  });
+  assert.match(sub.secretKey, /^KRD-/);
+
+  const feed = await clientDoa.fetchPendingDoaFeed();
+  assert.equal(feed.total_pending, 1);
+  assert.equal(feed.items[0].sender_phone_display, "+6019-222 3344");
+  assert.ok(feed.items[0].whatsapp_url.startsWith("https://wa.me/60192223344?text="));
+
+  const unlocked = await clientDoa.unlockPendingDoa(feed.items[0], sub.secretKey);
+  assert.equal(unlocked.sender_name, "Khadijah");
+  assert.equal(unlocked.doa_content, "Semoga dikurniakan kesembuhan sepenuhnya.");
+
+  await clientDoa.completeDoa(feed.items[0].id, sub.secretKey);
+  const feedAfter = await clientDoa.fetchPendingDoaFeed();
+  assert.equal(feedAfter.total_pending, 0);
+});

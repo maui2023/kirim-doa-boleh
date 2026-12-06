@@ -1,0 +1,586 @@
+/**
+ * Cloudflare Worker backend + Cloudflare D1 API for Kirim Doa.
+ * - Encryption key DOA_ENCRYPTION_KEY is read strictly from Worker Secrets (env.DOA_ENCRYPTION_KEY).
+ * - Stores records in Cloudflare D1 (env.DB) with AES-256-GCM encrypted phone numbers
+ *   and Secret-Key-encrypted doa payloads.
+ */
+
+const FORMAT_VERSION = "KRD1";
+const NONCE_SIZE = 12;
+const KEY_SIZE = 32;
+const MIN_PASSPHRASE_LENGTH = 16;
+const MAX_NAME_LENGTH = 100;
+const MAX_CATEGORY_LENGTH = 60;
+const MAX_DOA_LENGTH = 2000;
+const DEFAULT_RETENTION_DAYS = 30;
+const DEFAULT_FEED_LIMIT = 5;
+const SECRET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+const MY_PHONE_RE = /^601[0-9]{8,9}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
+function bytesToUrlSafeBase64(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function urlSafeBase64ToBytes(token) {
+  const normalized = String(token || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+  const padding = "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(normalized + padding);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function constantTimeEqualHex(a, b) {
+  const left = String(a || "").trim().toLowerCase();
+  const right = String(b || "").trim().toLowerCase();
+  if (left.length !== right.length || left.length === 0) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) {
+    diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function sha256Bytes(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return new Uint8Array(digest);
+}
+
+async function sha256Hex(value) {
+  const digest = await sha256Bytes(textEncoder.encode(value));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function loadMasterCryptoKey(keyStr, usages) {
+  const raw = String(keyStr || "").trim();
+  if (!raw) {
+    throw new HttpError(
+      500,
+      "DOA_ENCRYPTION_KEY belum ditetapkan di Cloudflare Worker Secrets."
+    );
+  }
+
+  let keyBytes = null;
+
+  // 1. 64-char hex (32 bytes)
+  if (/^[0-9a-f]{64}$/i.test(raw)) {
+    keyBytes = new Uint8Array(KEY_SIZE);
+    for (let i = 0; i < KEY_SIZE; i += 1) {
+      keyBytes[i] = parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+    }
+  }
+
+  // 2. Base64 / URL-safe base64 decoding to 32 bytes
+  if (!keyBytes) {
+    try {
+      const decoded = urlSafeBase64ToBytes(raw);
+      if (decoded.length === KEY_SIZE) {
+        keyBytes = decoded;
+      }
+    } catch {
+      // Fall through to passphrase derivation.
+    }
+  }
+
+  // 3. Passphrase >= 16 characters
+  if (!keyBytes) {
+    if (raw.length < MIN_PASSPHRASE_LENGTH) {
+      throw new HttpError(
+        500,
+        "DOA_ENCRYPTION_KEY mesti sekurang-kurangnya 16 aksara atau kunci 256-bit."
+      );
+    }
+    keyBytes = await sha256Bytes(textEncoder.encode(`kirim-doa-aes256-gcm-v1:${raw}`));
+  }
+
+  return crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, usages);
+}
+
+async function encryptTextWithKey(plaintext, cryptoKey, aadText) {
+  const nonce = new Uint8Array(NONCE_SIZE);
+  crypto.getRandomValues(nonce);
+  const header = textEncoder.encode(FORMAT_VERSION);
+  const cipherBuffer = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv: nonce,
+      additionalData: textEncoder.encode(aadText),
+      tagLength: 128
+    },
+    cryptoKey,
+    textEncoder.encode(plaintext)
+  );
+  const cipherBytes = new Uint8Array(cipherBuffer);
+  const combined = new Uint8Array(header.length + nonce.length + cipherBytes.length);
+  combined.set(header, 0);
+  combined.set(nonce, header.length);
+  combined.set(cipherBytes, header.length + nonce.length);
+  return bytesToUrlSafeBase64(combined);
+}
+
+async function decryptTextWithKey(token, cryptoKey, aadText) {
+  let blob;
+  try {
+    blob = urlSafeBase64ToBytes(token);
+  } catch {
+    throw new HttpError(500, "Token teks tersulit tidak sah.");
+  }
+
+  const headerBytes = textEncoder.encode(FORMAT_VERSION);
+  if (blob.length < headerBytes.length + NONCE_SIZE + 16) {
+    throw new HttpError(500, "Payload teks tersulit rosak atau terpotong.");
+  }
+  for (let i = 0; i < headerBytes.length; i += 1) {
+    if (blob[i] !== headerBytes[i]) {
+      throw new HttpError(500, "Versi enkripsi tidak disokong.");
+    }
+  }
+
+  const nonce = blob.slice(headerBytes.length, headerBytes.length + NONCE_SIZE);
+  const ciphertext = blob.slice(headerBytes.length + NONCE_SIZE);
+  try {
+    const plainBuffer = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: nonce,
+        additionalData: textEncoder.encode(aadText),
+        tagLength: 128
+      },
+      cryptoKey,
+      ciphertext
+    );
+    return textDecoder.decode(plainBuffer);
+  } catch {
+    throw new HttpError(500, "Gagal menyahsulit data pangkalan data.");
+  }
+}
+
+function generateSecretKey() {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let part1 = "";
+  let part2 = "";
+  for (let i = 0; i < 4; i += 1) {
+    part1 += SECRET_ALPHABET[bytes[i] % SECRET_ALPHABET.length];
+    part2 += SECRET_ALPHABET[bytes[i + 4] % SECRET_ALPHABET.length];
+  }
+  return `KRD-${part1}-${part2}`;
+}
+
+async function encryptPayloadWithSecretKey(senderName, doaContent, secretKey, doaId) {
+  const normalized = String(secretKey || "").trim().toUpperCase();
+  const rawKey = await sha256Bytes(textEncoder.encode(`kirim-doa-payload-v1:${normalized}`));
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    rawKey,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt"]
+  );
+  return encryptTextWithKey(
+    JSON.stringify({ sender_name: senderName, doa_content: doaContent }),
+    cryptoKey,
+    doaId
+  );
+}
+
+async function decryptPayloadWithSecretKey(token, secretKey, doaId) {
+  const normalized = String(secretKey || "").trim().toUpperCase();
+  const rawKey = await sha256Bytes(textEncoder.encode(`kirim-doa-payload-v1:${normalized}`));
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    rawKey,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"]
+  );
+  const decoded = await decryptTextWithKey(token, cryptoKey, doaId);
+  return JSON.parse(decoded);
+}
+
+function validateMalaysianPhone(phone) {
+  const cleaned = String(phone || "").replace(/[\s\-()+]/g, "");
+  const normalized = cleaned.startsWith("01") ? `60${cleaned.slice(1)}` : cleaned;
+  if (!MY_PHONE_RE.test(normalized)) {
+    throw new HttpError(
+      400,
+      "Nombor WhatsApp tidak sah. Sila masukkan nombor telefon bimbit Malaysia yang sah (contoh: 0123456789)."
+    );
+  }
+  return normalized;
+}
+
+function formatPhoneDisplay(normalizedPhone) {
+  const digits = String(normalizedPhone || "").replace(/\D/g, "");
+  const match = /^60(1\d)(\d{3,4})(\d{4})$/.exec(digits);
+  if (match) {
+    return `+60${match[1]}-${match[2]} ${match[3]}`;
+  }
+  return digits ? `+${digits}` : "-";
+}
+
+function buildWhatsappRequestUrl(phone, doaId) {
+  const message =
+    "Assalamualaikum. Saya berada di Masjidil Haram dan ingin memohon keizinan " +
+    `untuk membacakan doa kiriman anda (Rujukan: ${doaId.slice(0, 8).toUpperCase()}). ` +
+    "Sila balas dengan Secret Key anda jika bersetuju. Terima kasih.";
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+
+async function ensureSchema(db) {
+  if (!db) {
+    throw new HttpError(500, "Binding Cloudflare D1 (DB) belum dikonfigurasi.");
+  }
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS doa (
+        id TEXT PRIMARY KEY,
+        sender_name TEXT NOT NULL,
+        sender_phone_encrypted TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Umum',
+        doa_content TEXT NOT NULL,
+        key_hash TEXT NOT NULL,
+        payload_encrypted TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'authorized', 'completed')),
+        created_at TEXT NOT NULL,
+        authorized_at TEXT,
+        read_at TEXT,
+        expires_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS idx_doa_status_created ON doa (status, created_at)")
+    .run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS idx_doa_expires_at ON doa (expires_at)")
+    .run();
+}
+
+async function readJsonBody(request) {
+  let data;
+  try {
+    data = await request.json();
+  } catch {
+    throw new HttpError(400, "Format JSON tidak sah.");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new HttpError(400, "Payload JSON mesti berbentuk objek.");
+  }
+  return data;
+}
+
+async function handleHealth(env) {
+  let dbOk = false;
+  if (env.DB) {
+    try {
+      await env.DB.prepare("SELECT 1 AS ok").first();
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+  }
+  return jsonResponse({
+    ok: dbOk && Boolean(env.DOA_ENCRYPTION_KEY),
+    db_bound: Boolean(env.DB),
+    db_ready: dbOk,
+    encryption_key_configured: Boolean(env.DOA_ENCRYPTION_KEY),
+    runtime: "cloudflare-d1"
+  });
+}
+
+async function handlePending(env) {
+  await ensureSchema(env.DB);
+  const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
+  const nowIso = new Date().toISOString();
+
+  const countRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM doa WHERE status = 'pending' AND expires_at > ?"
+  )
+    .bind(nowIso)
+    .first();
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
+     FROM doa
+     WHERE status = 'pending' AND expires_at > ?
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(nowIso, DEFAULT_FEED_LIMIT)
+    .all();
+
+  const items = [];
+  for (const row of results || []) {
+    const phone = await decryptTextWithKey(row.sender_phone_encrypted, masterKey, row.id);
+    items.push({
+      id: row.id,
+      category: row.category,
+      status: row.status,
+      created_at: row.created_at,
+      sender_phone_display: formatPhoneDisplay(phone),
+      whatsapp_url: buildWhatsappRequestUrl(phone, row.id),
+      payload_encrypted: row.payload_encrypted
+    });
+  }
+
+  return jsonResponse({
+    generated_at: nowIso,
+    total_pending: Number(countRow?.total || 0),
+    limit: DEFAULT_FEED_LIMIT,
+    items
+  });
+}
+
+async function handleSubmit(request, env) {
+  await ensureSchema(env.DB);
+  const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["encrypt"]);
+  const body = await readJsonBody(request);
+
+  const name = String(body.sender_name || "").trim();
+  const content = String(body.doa_content || "").trim();
+  const category = String(body.category || "Umum").trim() || "Umum";
+  if (!name || name.length > MAX_NAME_LENGTH) {
+    throw new HttpError(400, `Nama pengirim wajib diisi (maksimum ${MAX_NAME_LENGTH} aksara).`);
+  }
+  if (!content || content.length > MAX_DOA_LENGTH) {
+    throw new HttpError(400, `Kandungan doa wajib diisi (maksimum ${MAX_DOA_LENGTH} aksara).`);
+  }
+  if (category.length > MAX_CATEGORY_LENGTH) {
+    throw new HttpError(400, `Kategori tidak boleh melebihi ${MAX_CATEGORY_LENGTH} aksara.`);
+  }
+  const phone = validateMalaysianPhone(body.sender_phone);
+
+  const requestedId = body.id ? String(body.id).trim() : "";
+  if (requestedId && !UUID_RE.test(requestedId)) {
+    throw new HttpError(400, "UUID doa tidak sah.");
+  }
+  const doaId = requestedId || crypto.randomUUID();
+
+  let keyHash;
+  let payloadEncrypted;
+  let generatedSecretKey = "";
+
+  if (body.key_hash !== undefined || body.payload_encrypted !== undefined) {
+    const candidateHash = String(body.key_hash || "").trim().toLowerCase();
+    const candidatePayload = String(body.payload_encrypted || "").trim();
+    if (!SHA256_HEX_RE.test(candidateHash)) {
+      throw new HttpError(400, "key_hash tidak sah.");
+    }
+    if (!candidatePayload) {
+      throw new HttpError(400, "payload_encrypted wajib diisi.");
+    }
+    keyHash = candidateHash;
+    payloadEncrypted = candidatePayload;
+  } else {
+    generatedSecretKey = generateSecretKey();
+    keyHash = await sha256Hex(generatedSecretKey);
+    payloadEncrypted = await encryptPayloadWithSecretKey(
+      name,
+      content,
+      generatedSecretKey,
+      doaId
+    );
+  }
+
+  const phoneEncrypted = await encryptTextWithKey(phone, masterKey, doaId);
+  const now = new Date();
+  const expires = new Date(now.getTime() + DEFAULT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const createdAt = now.toISOString();
+  const expiresAt = expires.toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO doa (
+      id, sender_name, sender_phone_encrypted, category, doa_content,
+      key_hash, payload_encrypted, status, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+  )
+    .bind(
+      doaId,
+      name,
+      phoneEncrypted,
+      category,
+      content,
+      keyHash,
+      payloadEncrypted,
+      createdAt,
+      expiresAt
+    )
+    .run();
+
+  const responsePayload = {
+    id: doaId,
+    status: "pending",
+    created_at: createdAt
+  };
+  if (generatedSecretKey) {
+    responsePayload.secret_key = generatedSecretKey;
+  }
+  return jsonResponse(responsePayload);
+}
+
+async function handleUnlock(request, env) {
+  await ensureSchema(env.DB);
+  const body = await readJsonBody(request);
+  const doaId = String(body.doa_id || "").trim();
+  const secretKey = String(body.secret_key || "").trim().toUpperCase();
+  if (!doaId || !secretKey) {
+    throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+     FROM doa WHERE id = ?`
+  )
+    .bind(doaId)
+    .first();
+
+  if (!row) {
+    throw new HttpError(404, "Rekod doa tidak ditemui.");
+  }
+  if (row.status === "completed") {
+    throw new HttpError(403, "Doa ini telah selesai dibaca.");
+  }
+  if (row.expires_at <= new Date().toISOString()) {
+    throw new HttpError(403, "Rekod doa ini telah tamat tempoh.");
+  }
+
+  const candidateHash = await sha256Hex(secretKey);
+  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
+    throw new HttpError(403, "Secret Key tidak sah.");
+  }
+
+  let senderName = row.sender_name;
+  let doaContent = row.doa_content;
+  if (row.payload_encrypted && (senderName === "[Tersulit]" || doaContent === "[Tersulit]")) {
+    const decrypted = await decryptPayloadWithSecretKey(row.payload_encrypted, secretKey, row.id);
+    senderName = decrypted.sender_name || senderName;
+    doaContent = decrypted.doa_content || doaContent;
+  }
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `UPDATE doa
+     SET status = 'authorized', authorized_at = COALESCE(authorized_at, ?)
+     WHERE id = ?`
+  )
+    .bind(nowIso, row.id)
+    .run();
+
+  return jsonResponse({
+    id: row.id,
+    sender_name: senderName,
+    category: row.category,
+    doa_content: doaContent,
+    status: "authorized",
+    authorized_at: nowIso
+  });
+}
+
+async function handleComplete(request, env) {
+  await ensureSchema(env.DB);
+  const body = await readJsonBody(request);
+  const doaId = String(body.doa_id || "").trim();
+  const secretKey = String(body.secret_key || "").trim().toUpperCase();
+  if (!doaId || !secretKey) {
+    throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
+  }
+
+  const row = await env.DB.prepare("SELECT id, key_hash, status FROM doa WHERE id = ?")
+    .bind(doaId)
+    .first();
+  if (!row) {
+    throw new HttpError(404, "Rekod doa tidak ditemui.");
+  }
+
+  const candidateHash = await sha256Hex(secretKey);
+  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
+    throw new HttpError(403, "Secret Key tidak sah.");
+  }
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `UPDATE doa
+     SET status = 'completed',
+         authorized_at = COALESCE(authorized_at, ?),
+         read_at = COALESCE(read_at, ?)
+     WHERE id = ?`
+  )
+    .bind(nowIso, nowIso, row.id)
+    .run();
+
+  return jsonResponse({
+    id: row.id,
+    status: "completed",
+    read_at: nowIso
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        if (request.method === "GET" && url.pathname === "/api/health") {
+          return await handleHealth(env);
+        }
+        if (request.method === "GET" && url.pathname === "/api/pending") {
+          return await handlePending(env);
+        }
+        if (request.method === "POST" && url.pathname === "/api/submit") {
+          return await handleSubmit(request, env);
+        }
+        if (request.method === "POST" && url.pathname === "/api/unlock") {
+          return await handleUnlock(request, env);
+        }
+        if (request.method === "POST" && url.pathname === "/api/complete") {
+          return await handleComplete(request, env);
+        }
+        return jsonResponse({ error: "Endpoint tidak ditemui." }, 404);
+      } catch (err) {
+        if (err instanceof HttpError) {
+          return jsonResponse({ error: err.message }, err.status);
+        }
+        return jsonResponse({ error: err.message || "Ralat pelayan dalaman." }, 500);
+      }
+    }
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+};

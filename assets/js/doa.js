@@ -1,24 +1,14 @@
-// Real data & cryptographic client module for Kirim Doa.
-// Zero simulation and zero fake/demo data:
-// - Reads public encrypted-payload queue from GitHub (data/pending-doa.json, exported from doa.db.enc by GitHub Actions)
-//   or from the local Python server (/api/pending).
+// Real data & cryptographic client module for Kirim Doa (Cloudflare Workers + D1).
+// - Reads up to 5 pending prayers via GET /api/pending.
+// - Submits prayers via POST /api/submit with client-generated Secret Key & AES-256-GCM encrypted payload.
 // - Decrypts doa content client-side using WebCrypto AES-256-GCM with the sender's Secret Key.
-// - Writes submissions/completions to doa.db.enc via local server (/api/*), configured Relay URL,
-//   or operator-supplied GitHub Token stored only in browser localStorage.
+// - Marks prayers completed via POST /api/complete.
 
 import { APP_CONFIG } from "./config.js";
 
 const SECRET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const FORMAT_VERSION = "KRD1";
 const NONCE_SIZE = 12;
-const SETTINGS_STORAGE_KEY = "kirim_doa_connection_settings_v1";
-
-export class ConfigurationError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "ConfigurationError";
-  }
-}
 
 export function validateMalaysianPhone(input) {
   const cleaned = (input || "").replace(/[\s\-()+]/g, "");
@@ -193,149 +183,31 @@ export async function decryptDoaPayload(token, secretKey, doaId) {
   }
 }
 
-export function getConnectionSettings() {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    const stored = raw ? JSON.parse(raw) : {};
-    return {
-      relayUrl: (stored.relayUrl || APP_CONFIG.dispatchRelayUrl || "").trim().replace(/\/+$/, ""),
-      githubToken: (stored.githubToken || "").trim()
-    };
-  } catch {
-    return {
-      relayUrl: (APP_CONFIG.dispatchRelayUrl || "").trim().replace(/\/+$/, ""),
-      githubToken: ""
-    };
-  }
+function apiUrl(path) {
+  const base = (APP_CONFIG.apiBasePath || "/api").replace(/\/+$/, "");
+  return `${base}${path}`;
 }
 
-export function saveConnectionSettings({ relayUrl = "", githubToken = "" }) {
-  const payload = {
-    relayUrl: String(relayUrl || "").trim().replace(/\/+$/, ""),
-    githubToken: String(githubToken || "").trim()
-  };
-  try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage failures in restricted modes.
+export async function checkApiHealth() {
+  const resp = await fetch(apiUrl("/health"), { cache: "no-store" });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `API tidak tersedia (${resp.status}).`);
   }
-  return payload;
-}
-
-export function clearConnectionSettings() {
-  try {
-    window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-export function getGithubRepoUrls() {
-  const { githubOwner, githubRepo, githubBranch } = APP_CONFIG;
-  return {
-    rawFeedUrl: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/${githubBranch}/data/pending-doa.json`,
-    submitWorkflowUrl: `https://github.com/${githubOwner}/${githubRepo}/actions/workflows/submit-doa.yml`,
-    unlockWorkflowUrl: `https://github.com/${githubOwner}/${githubRepo}/actions/workflows/unlock-doa.yml`,
-    submitDispatchApiUrl: `https://api.github.com/repos/${githubOwner}/${githubRepo}/actions/workflows/submit-doa.yml/dispatches`,
-    unlockDispatchApiUrl: `https://api.github.com/repos/${githubOwner}/${githubRepo}/actions/workflows/unlock-doa.yml/dispatches`
-  };
-}
-
-function getLocalFeedUrl() {
-  const isSubPage =
-    typeof window !== "undefined" &&
-    window.location &&
-    window.location.pathname.includes("/pages/");
-  return isSubPage ? "../data/pending-doa.json" : "./data/pending-doa.json";
-}
-
-function isLocalHostname() {
-  if (typeof window === "undefined" || !window.location) {
-    return false;
-  }
-  const proto = window.location.protocol;
-  const host = window.location.hostname;
-  return (
-    proto === "file:" ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "0.0.0.0" ||
-    host.endsWith(".local")
-  );
-}
-
-async function detectLocalApiServer() {
-  if (typeof window === "undefined" || !window.location || window.location.protocol === "file:") {
-    return false;
-  }
-  if (!isLocalHostname()) {
-    return false;
-  }
-  try {
-    const resp = await fetch("/api/health", { cache: "no-store" });
-    if (!resp.ok) {
-      return false;
-    }
-    const data = await resp.json();
-    return Boolean(data && data.ok);
-  } catch {
-    return false;
-  }
+  return data;
 }
 
 export async function fetchPendingDoaFeed() {
-  const hasLocalApi = await detectLocalApiServer();
-  if (hasLocalApi) {
-    const resp = await fetch(`/api/pending?_t=${Date.now()}`, { cache: "no-store" });
-    if (!resp.ok) {
-      throw new Error(`Gagal memuatkan senarai doa dari pelayan tempatan (${resp.status}).`);
-    }
-    const data = await resp.json();
-    return {
-      generated_at: data.generated_at || null,
-      total_pending: Number(data.total_pending || 0),
-      limit: Number(data.limit || 5),
-      items: Array.isArray(data.items) ? data.items : [],
-      source: "local-api"
-    };
+  const resp = await fetch(`${apiUrl("/pending")}?_t=${Date.now()}`, { cache: "no-store" });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `Gagal memuatkan senarai doa dari pangkalan data D1 (${resp.status}).`);
   }
-
-  const { rawFeedUrl } = getGithubRepoUrls();
-  const localFeedUrl = getLocalFeedUrl();
-  const primaryUrl = isLocalHostname() ? localFeedUrl : rawFeedUrl;
-  const fallbackUrl = isLocalHostname() ? rawFeedUrl : localFeedUrl;
-  const bust = `_t=${Date.now()}`;
-
-  const tryFetchJson = async (url) => {
-    const sep = url.includes("?") ? "&" : "?";
-    const resp = await fetch(`${url}${sep}${bust}`, { cache: "no-store" });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    return resp.json();
-  };
-
-  let data;
-  let source = isLocalHostname() ? "local-feed" : "github-raw";
-  try {
-    data = await tryFetchJson(primaryUrl);
-  } catch (primaryErr) {
-    try {
-      data = await tryFetchJson(fallbackUrl);
-      source = isLocalHostname() ? "github-raw" : "local-feed";
-    } catch {
-      throw new Error(
-        `Gagal memuatkan senarai doa sebenar daripada GitHub (${primaryErr.message}). Pastikan sambungan internet aktif.`
-      );
-    }
-  }
-
   return {
     generated_at: data.generated_at || null,
     total_pending: Number(data.total_pending || 0),
     limit: Number(data.limit || 5),
-    items: Array.isArray(data.items) ? data.items : [],
-    source
+    items: Array.isArray(data.items) ? data.items : []
   };
 }
 
@@ -353,70 +225,24 @@ export async function unlockPendingDoa(pendingItem, secretKey) {
     pendingItem.id
   );
 
+  // Notify backend asynchronously to record authorized_at timestamp without blocking display.
+  fetch(apiUrl("/unlock"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      doa_id: pendingItem.id,
+      secret_key: (secretKey || "").trim().toUpperCase()
+    })
+  }).catch(() => {
+    // Non-fatal if background audit update fails offline.
+  });
+
   return {
     id: pendingItem.id,
     sender_name: decrypted.sender_name,
     category: pendingItem.category,
     doa_content: decrypted.doa_content
   };
-}
-
-async function dispatchGithubWorkflow(apiUrl, token, inputs) {
-  const resp = await fetch(apiUrl, {
-    method: "POST",
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "X-GitHub-Api-Version": "2022-11-28"
-    },
-    body: JSON.stringify({
-      ref: APP_CONFIG.githubBranch,
-      inputs
-    })
-  });
-
-  if (!resp.ok) {
-    let detail = "";
-    try {
-      const errJson = await resp.json();
-      detail = errJson.message ? ` (${errJson.message})` : "";
-    } catch {
-      // Ignore parse error.
-    }
-    throw new Error(`Gagal menghantar arahan ke GitHub Actions (${resp.status})${detail}.`);
-  }
-}
-
-async function waitForFeedContains(doaId, shouldExist, timeoutMs = 45000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 3500));
-    try {
-      const feed = await fetchPendingDoaFeed();
-      const exists = feed.items.some((item) => item.id === doaId);
-      if (exists === shouldExist) {
-        return true;
-      }
-    } catch {
-      // Ignore transient poll errors while workflow runs.
-    }
-  }
-  return false;
-}
-
-export async function getActiveWriteTransport() {
-  if (await detectLocalApiServer()) {
-    return "local-api";
-  }
-  const settings = getConnectionSettings();
-  if (settings.relayUrl) {
-    return "relay";
-  }
-  if (settings.githubToken) {
-    return "github-token";
-  }
-  return "none";
 }
 
 export async function submitDoa({ senderName, senderPhone, category, doaContent }) {
@@ -439,90 +265,31 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
   const keyHash = await sha256Hex(secretKey);
   const payloadEncrypted = await encryptDoaPayload(name, content, secretKey, doaId);
 
-  const hasLocalApi = await detectLocalApiServer();
-  if (hasLocalApi) {
-    const resp = await fetch("/api/submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: doaId,
-        sender_name: name,
-        sender_phone: phoneCheck.normalized,
-        category: cat,
-        doa_content: content,
-        key_hash: keyHash,
-        payload_encrypted: payloadEncrypted
-      })
-    });
-    const body = await resp.json();
-    if (!resp.ok) {
-      throw new Error(body.error || "Gagal menyimpan doa ke pangkalan data.");
-    }
-    return {
-      id: body.id || doaId,
-      secretKey,
-      status: body.status || "pending",
-      createdAt: body.created_at || new Date().toISOString(),
-      transport: "local-api",
-      syncedToFeed: true
-    };
-  }
-
-  const settings = getConnectionSettings();
-  if (settings.relayUrl) {
-    const resp = await fetch(`${settings.relayUrl}/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        doa_id: doaId,
-        sender_name: "[Tersulit]",
-        sender_phone: phoneCheck.normalized,
-        category: cat,
-        doa_content: "[Tersulit]",
-        key_hash: keyHash,
-        payload_encrypted: payloadEncrypted
-      })
-    });
-    const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(body.error || `Gagal menghantar ke Relay (${resp.status}).`);
-    }
-    const synced = await waitForFeedContains(doaId, true, 45000);
-    return {
+  const resp = await fetch(apiUrl("/submit"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
       id: doaId,
-      secretKey,
-      status: "pending",
-      createdAt: new Date().toISOString(),
-      transport: "relay",
-      syncedToFeed: synced
-    };
-  }
-
-  if (settings.githubToken) {
-    const { submitDispatchApiUrl } = getGithubRepoUrls();
-    await dispatchGithubWorkflow(submitDispatchApiUrl, settings.githubToken, {
       sender_name: "[Tersulit]",
       sender_phone: phoneCheck.normalized,
       category: cat,
       doa_content: "[Tersulit]",
-      doa_id: doaId,
       key_hash: keyHash,
       payload_encrypted: payloadEncrypted
-    });
-    const synced = await waitForFeedContains(doaId, true, 45000);
-    return {
-      id: doaId,
-      secretKey,
-      status: "pending",
-      createdAt: new Date().toISOString(),
-      transport: "github-token",
-      syncedToFeed: synced
-    };
+    })
+  });
+
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(body.error || `Gagal menyimpan doa ke Cloudflare D1 (${resp.status}).`);
   }
 
-  throw new ConfigurationError(
-    "Sambungan simpan ke GitHub belum dikonfigurasi pada pelayar ini. Sila buka Tetapan Sambungan (Relay URL / GitHub Token) atau gunakan workflow Submit Doa di GitHub Actions."
-  );
+  return {
+    id: body.id || doaId,
+    secretKey,
+    status: body.status || "pending",
+    createdAt: body.created_at || new Date().toISOString()
+  };
 }
 
 export async function completeDoa(doaId, secretKey) {
@@ -531,65 +298,23 @@ export async function completeDoa(doaId, secretKey) {
     throw new Error("ID doa dan Secret Key wajib diisi.");
   }
 
-  const hasLocalApi = await detectLocalApiServer();
-  if (hasLocalApi) {
-    const resp = await fetch("/api/complete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        doa_id: doaId,
-        secret_key: normalizedKey
-      })
-    });
-    const body = await resp.json();
-    if (!resp.ok) {
-      throw new Error(body.error || "Gagal menanda doa selesai.");
-    }
-    return {
-      id: body.id || doaId,
-      status: "completed",
-      syncedToFeed: true
-    };
-  }
-
-  const settings = getConnectionSettings();
-  if (settings.relayUrl) {
-    const resp = await fetch(`${settings.relayUrl}/complete`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        doa_id: doaId,
-        secret_key: normalizedKey
-      })
-    });
-    const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(body.error || `Gagal menghantar status selesai ke Relay (${resp.status}).`);
-    }
-    const synced = await waitForFeedContains(doaId, false, 45000);
-    return {
-      id: doaId,
-      status: "completed",
-      syncedToFeed: synced
-    };
-  }
-
-  if (settings.githubToken) {
-    const { unlockDispatchApiUrl } = getGithubRepoUrls();
-    await dispatchGithubWorkflow(unlockDispatchApiUrl, settings.githubToken, {
+  const resp = await fetch(apiUrl("/complete"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
       doa_id: doaId,
-      secret_key: normalizedKey,
-      action: "complete"
-    });
-    const synced = await waitForFeedContains(doaId, false, 45000);
-    return {
-      id: doaId,
-      status: "completed",
-      syncedToFeed: synced
-    };
+      secret_key: normalizedKey
+    })
+  });
+
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(body.error || `Gagal menanda doa selesai (${resp.status}).`);
   }
 
-  throw new ConfigurationError(
-    "Sambungan kemas kini ke GitHub belum dikonfigurasi pada pelayar ini. Sila tetapkan Relay URL / GitHub Token di Tetapan Sambungan."
-  );
+  return {
+    id: body.id || doaId,
+    status: body.status || "completed",
+    readAt: body.read_at || new Date().toISOString()
+  };
 }

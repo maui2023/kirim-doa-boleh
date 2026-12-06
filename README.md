@@ -2,8 +2,8 @@
 
 Aplikasi Web Progresif (PWA) mudah alih (*mobile-first*) yang ringan untuk membolehkan pengguna menghantar doa peribadi supaya dapat dibacakan oleh jemaah yang sedang beribadah di hadapan Kaabah.
 
-> [!TIP]
-> Kod sumber penuh PWA, modul backend Python (`AES-256-GCM` + SQLite3), ujian unit, dan 5 aliran kerja GitHub Actions telah siap dibina. Langkah seterusnya di GitHub ialah menjalankan workflow **Initialize Database** (`initialize-database.yml`) melalui tab **Actions** dan mengaktifkan **GitHub Pages**.
+- **URL Produksi (Cloudflare Workers Dev):** `https://kirim-doa-boleh.mauisabily.workers.dev/`
+- **Pangkalan Data:** Cloudflare D1 (`kirim-doa-db`, berasaskan SQLite3) dengan penyulitan **AES-256-GCM** melalui **Cloudflare Worker Secrets** (`DOA_ENCRYPTION_KEY`).
 
 ---
 
@@ -13,76 +13,68 @@ Aplikasi Web Progresif (PWA) mudah alih (*mobile-first*) yang ringan untuk membo
 
 ### Objektif Utama
 
-1. Membolehkan pengguna menghantar doa peribadi tanpa perlu mendaftar akaun.
-2. Menjana **Secret Key** unik secara kriptografi bagi setiap doa yang dihantar (contoh format: `KRD-8X29-PQ71`).
-3. Membolehkan pembaca (*reader*) menerima satu doa berstatus `pending` pada satu masa.
-4. Mewajibkan pembaca memohon keizinan daripada pengirim melalui WhatsApp sebelum membaca doa.
-5. Membolehkan pengirim memberikan **Secret Key** kepada pembaca yang sah.
-6. Membolehkan pembaca membuka (*unlock*) dan menandakan doa sebagai selesai dibaca (`completed`).
-7. Menyediakan koleksi **Amalan Harian** yang boleh diakses secara terbuka dan luar talian (*offline*).
+1. Membolehkan pengguna menghantar doa peribadi tanpa perlu mendaftar akaun dan menyimpannya terus ke **Cloudflare D1** supaya boleh dilihat oleh pembaca lain secara masa nyata.
+2. Menjana **Secret Key** unik secara kriptografi bagi setiap doa (`KRD-8X29-PQ71`) serta menyulitkan nama pengirim dan kandungan doa menggunakan **AES-256-GCM** di pelayar sebelum dihantar.
+3. Memaparkan senarai **5 doa dikirim** terkini yang berstatus `pending` di halaman **Baca Doa** berserta rujukan, kategori, dan nombor pengirim.
+4. Mewajibkan pembaca memohon keizinan daripada pengirim melalui pautan **WhatsApp** (`wa.me`) sebelum menyahsulit kandungan doa.
+5. Membolehkan pembaca membuka (*unlock*) doa menggunakan **Secret Key** yang diberi oleh pengirim dan menandakan doa sebagai selesai dibaca (`completed`) di dalam Cloudflare D1.
+6. Menyediakan koleksi **Amalan Harian** yang boleh diakses secara terbuka dan luar talian (*offline*).
 
 ---
 
-## Timbunan Teknologi (100% Ekosistem GitHub)
-
-Projek ini menggunakan ekosistem GitHub sepenuhnya tanpa Cloudflare, Firebase, Supabase, pangkalan data luaran, atau perkhidmatan backend berbayar.
+## Timbunan Teknologi (Cloudflare Workers + D1)
 
 | Lapisan | Teknologi |
 | --- | --- |
-| **Frontend (PWA)** | HTML5, CSS3, Bootstrap 5.3, Vanilla JavaScript (ES6+), Bootstrap Icons |
+| **Frontend (PWA)** | HTML5, CSS3, Bootstrap 5.3, Vanilla JavaScript (ES6+), Bootstrap Icons, WebCrypto AES-256-GCM |
 | **Sokongan PWA** | `manifest.json`, `service-worker.js`, mod paparan *standalone*, cache luar talian untuk aset awam |
-| **Hosting** | GitHub Pages |
-| **Pemprosesan / Backend** | GitHub Actions, Python 3 |
-| **Pangkalan Data** | SQLite3 (`doa.db` sementara dalam runner, disimpan sebagai `doa.db.enc`) |
-| **Keselamatan & Enkripsi** | Pustaka Python `cryptography` menggunakan **AES-256-GCM** dan hash **SHA-256** untuk Secret Key |
+| **Hosting & Runtime API** | Cloudflare Workers Static Assets + Worker API (`src/worker.js`, `wrangler.jsonc`) |
+| **Pangkalan Data** | Cloudflare D1 (`migrations/0001_init.sql`) |
+| **Keselamatan & Enkripsi** | AES-256-GCM (`KRD1`) untuk nombor telefon (`DOA_ENCRYPTION_KEY` dalam Worker Secret), AES-256-GCM untuk payload doa (*Secret Key*), dan hash SHA-256 |
+| **Alternatif Tempatan / CLI Python** | `backend/` (SQLite3 + `cryptography` + pelayan HTTP `backend/server.py`) untuk pembangunan & ujian luar talian |
 
 ---
 
-## Seni Bina & Batasan Penting GitHub
+## Seni Bina Keselamatan & Penyulitan
 
-GitHub Pages ialah pengehosan statik, manakala GitHub Actions ialah pelari tugas berasaskan peristiwa (*event-driven job runner*), bukan API REST/HTTP yang sentiasa hidup. GitHub Secrets pula hanya boleh diakses di dalam pelaksanaan workflow yang dibenarkan.
-
-Oleh itu, aplikasi ini dipisahkan kepada dua lapisan yang jelas:
-
-1. **Lapisan A — Public PWA (GitHub Pages)**
-   - Memaparkan antara muka pengguna (Utama, Kirim Doa, Baca Doa, Amalan Harian).
-   - Menyokong templat doa, pautan *click-to-chat* WhatsApp, dan fungsi PWA luar talian.
-   - **Tidak pernah** menerima kunci enkripsi, token GitHub (PAT), atau rekod pangkalan data peribadi dalam JavaScript frontend.
-
-2. **Lapisan B — Pemprosesan GitHub Actions (Python + SQLite)**
-   - Menyahsulit (*decrypt*) fail `doa.db.enc` sementara di dalam runner GitHub Actions.
-   - Menjalankan operasi CRUD menggunakan pertanyaan SQL berparameter (*parameterized queries*).
-   - Menyulitkan semula pangkalan data kepada `doa.db.enc`, memadam fail sementara `doa.db`, dan tidak mencetak maklumat peribadi, Secret Key, atau kandungan doa ke dalam log workflow.
-
-### Batasan CRUD Awam Tanpa Nama
-
-Laman web awam yang statik tidak boleh menghantar atau mengambil rekod pangkalan data peribadi secara terus ke GitHub Actions tanpa mekanisme pengesahan yang selamat. Sebarang cubaan meletakkan token GitHub di frontend akan mendedahkan rahsia repositori kepada umum.
-
-Sehubungan itu, pelaksanaan awal menggunakan **aliran kerja berbantukan pentadbir (*admin-mediated workflow*)** atau **simulasi pembangunan tempatan (*local development simulation*)**, sambil mengekalkan seni bina modular supaya backend selamat dapat disambungkan pada masa hadapan tanpa perlu mereka bentuk semula frontend.
+1. **Tiada Rahsia dalam Kod Frontend atau Repositori:**
+   - Kunci penyulitan pangkalan data (`DOA_ENCRYPTION_KEY`) disimpan **hanya** di dalam **Cloudflare Worker Secrets** (`wrangler secret put DOA_ENCRYPTION_KEY`).
+   - `.assetsignore` menghalang fail bukan awam (`src/`, `backend/`, `tests/`, `migrations/`, `wrangler.jsonc`, `README.md`, `idea.md`) daripada didedahkan sebagai aset statik.
+2. **Penyulitan Dua Lapisan:**
+   - **Nombor telefon pengirim (`sender_phone_encrypted`):** Disulitkan menggunakan `DOA_ENCRYPTION_KEY` (AES-256-GCM dengan AAD = UUID doa) di Cloudflare Worker sebelum disimpan ke D1, dan hanya dinyahsulit di sisi Worker untuk menjana pautan `wa.me` pada `/api/pending`.
+   - **Identiti & kandungan doa (`payload_encrypted`):** Disulitkan di pelayar pengirim menggunakan kunci terbitan `Secret Key` (`SHA-256("kirim-doa-payload-v1:" + secretKey)`) dengan AES-256-GCM sebelum dihantar ke `/api/submit`. Hanya pembaca yang mendapat *Secret Key* daripada pengirim boleh menyahsulit `sender_name` dan `doa_content`.
+3. **Navigasi PWA & Cloudflare Workers Assets:**
+   - `wrangler.jsonc` menetapkan `"html_handling": "drop-trailing-slash"` supaya laluan seperti `/pages/submit-doa.html`, `/pages/read-doa.html`, dan `/pages/amalan.html` dipaparkan terus dengan status `200 OK` tanpa ubah hala `307`.
+   - `service-worker.js` (`kirim-doa-public-v4`) menggunakan strategi *network-first* untuk navigasi serta membuang bendera `redirected` (`stripRedirectFlag`) bagi mengelakkan ralat `ERR_FAILED` pada pelayar.
 
 ---
 
-## Struktur Repositori yang Dirancang
-
-Berdasarkan [idea.md](idea.md), struktur sasaran projek adalah seperti berikut:
+## Struktur Repositori
 
 ```text
 kirim-doa-boleh/
 ├── index.html
 ├── manifest.json
 ├── service-worker.js
-├── idea.md
+├── wrangler.jsonc
+├── .assetsignore
 ├── README.md
-├── .gitignore
+├── idea.md
+│
+├── src/
+│   └── worker.js              # Cloudflare Worker API (/api/health, /api/pending, /api/submit, /api/unlock, /api/complete)
+│
+├── migrations/
+│   └── 0001_init.sql          # Skema & indeks Cloudflare D1
 │
 ├── assets/
-│   ├── css/
-│   │   └── style.css
+│   ├── css/style.css
 │   ├── js/
-│   │   ├── app.js
-│   │   ├── doa.js
-│   │   └── templates.js
-│   ├── images/
+│   │   ├── config.js          # Konfigurasi domain & laluan API (/api)
+│   │   ├── doa.js             # Modul WebCrypto AES-256-GCM & klien API D1
+│   │   ├── templates.js       # 10 templat doa & 12 amalan harian
+│   │   └── app.js             # Pengawal UI untuk semua halaman
+│   ├── images/kaabah-hero.svg
 │   └── icons/
 │
 ├── pages/
@@ -91,63 +83,71 @@ kirim-doa-boleh/
 │   ├── read-doa.html
 │   └── amalan.html
 │
-├── backend/
+├── backend/                   # Utiliti CLI & pelayan tempatan Python (doa.db.enc)
 │   ├── database.py
 │   ├── encryption.py
 │   ├── doa_service.py
+│   ├── server.py
 │   ├── requirements.txt
 │   └── schema.sql
 │
-└── .github/
-    └── workflows/
-        ├── initialize-database.yml
-        ├── submit-doa.yml
-        ├── request-doa.yml
-        ├── unlock-doa.yml
-        └── database-maintenance.yml
+└── tests/
+    ├── test_backend.py        # Ujian unit & integrasi Python
+    └── test_worker.mjs        # Ujian unit & D1 mock untuk src/worker.js
 ```
 
 ---
 
-## Reka Bentuk Pangkalan Data & Enkripsi
+## Panduan Persediaan & Deployment Cloudflare Workers + D1
 
-- **Fail Pangkalan Data:** `doa.db` (dicipta sementara semasa pemprosesan) dan `doa.db.enc` (disimpan secara terenkripsi).
-- **Jadual Utama:**
-  - `doa` — `id` (UUID), `sender_name`, `sender_phone_encrypted`, `doa_content`, `key_hash` (SHA-256), `status` (`pending` / `authorized` / `completed`), `created_at`, `authorized_at`, `read_at`.
-  - `doa_templates` — `id`, `title`, `category`, `content`, `language`, `active`.
-  - `amalan` — `id`, `title`, `arabic`, `transliteration`, `translation`, `category`, `active`.
-- **Keperluan Enkripsi:**
-  - Menggunakan **AES-256-GCM** dengan format berversi (`version + nonce + ciphertext + authentication_tag`).
-  - *Nonce* rawak unik dijana bagi setiap operasi enkripsi dan *ciphertext* disahkan semasa dekripsi.
-  - Kunci enkripsi disimpan dalam GitHub Actions Secret bernama `DOA_ENCRYPTION_KEY` dan tidak pernah dikodkan secara keras (*hardcoded*) dalam kod sumber.
+### 1. Cipta Pangkalan Data Cloudflare D1
 
----
+```bash
+npx wrangler d1 create kirim-doa-db
+```
 
-## Panduan Persediaan & Konfigurasi
+Salin `database_id` yang dipulangkan dan gantikan nilai `REPLACE_WITH_YOUR_D1_DATABASE_ID` di dalam [wrangler.jsonc](wrangler.jsonc).
 
-### 1. Konfigurasi GitHub Secrets
+### 2. Jalankan Migrasi Skema D1
 
-Di repositori GitHub anda, pergi ke **Settings > Secrets and variables > Actions** dan tambah secret berikut:
+```bash
+npx wrangler d1 migrations apply kirim-doa-db --remote
+```
 
-- `DOA_ENCRYPTION_KEY`: Kunci enkripsi selamat yang dijana secara rawak (contohnya kunci 256-bit yang dikodkan dalam format Base64/Hex mengikut pelaksanaan `backend/encryption.py`).
+### 3. Tetapkan Secret Penyulitan (`DOA_ENCRYPTION_KEY`)
 
-Pastikan juga peraturan keselamatan workflow dipatuhi:
-- Gunakan kebenaran minimum pada `GITHUB_TOKEN`.
-- Tetapkan *concurrency group* pada workflow pangkalan data bagi mengelakkan penulisan serentak yang merosakkan `doa.db.enc`.
-- Jangan benarkan `pull_request` daripada *fork* yang tidak dipercayai mengakses secrets.
+Jana kunci 256-bit (contoh: `openssl rand -hex 32`) dan simpan sebagai Cloudflare Worker Secret:
 
-### 2. Pengurusan & Pemulihan Pangkalan Data
+```bash
+npx wrangler secret put DOA_ENCRYPTION_KEY
+```
 
-- **Inisialisasi:** Jalankan workflow `initialize-database.yml` untuk membina skema SQLite awal dan menghasilkan `doa.db.enc`.
-- **Penyelenggaraan:** Workflow `database-maintenance.yml` mengesahkan integriti `doa.db.enc`, memadam rekod tamat tempoh mengikut dasar pengekalan, dan menyulitkan semula pangkalan data.
-- **Pemulihan (*Recovery*):** Simpan sandaran `DOA_ENCRYPTION_KEY` di pengurus kata laluan yang selamat. Jika `DOA_ENCRYPTION_KEY` hilang, fail `doa.db.enc` tidak boleh dinyahsulit. Untuk pemulihan luar talian, gunakan skrip Python `backend/encryption.py` bersama kunci yang sama ke atas salinan `doa.db.enc`, kemudian padam fail `doa.db` yang telah dinyahsulit sebaik sahaja selesai.
+> [!IMPORTANT]
+> Simpan salinan `DOA_ENCRYPTION_KEY` di pengurus kata laluan yang selamat. Jika kunci ini hilang atau ditukar, rekod `sender_phone_encrypted` sedia ada di dalam D1 tidak dapat dinyahsulit.
 
-### 3. Penerbitan ke GitHub Pages
+### 4. Deploy ke Cloudflare Workers
 
-1. Pergi ke **Settings > Pages** dalam repositori GitHub.
-2. Pada bahagian **Build and deployment**, pilih sumber **Deploy from a branch**.
-3. Pilih branch utama (contoh: `main`) dan direktori `/ (root)`.
-4. Simpan tetapan dan tunggu GitHub Pages menerbitkan aplikasi PWA.
+```bash
+npx wrangler deploy
+```
+
+Aplikasi akan aktif di `https://kirim-doa-boleh.mauisabily.workers.dev/`.
+
+### 5. Pembangunan & Ujian Tempatan
+
+- **Ujian Cloudflare Worker (`src/worker.js`) + D1 Mock:**
+  ```bash
+  node --test tests/test_worker.mjs
+  ```
+- **Ujian Backend Python (`backend/`):**
+  ```bash
+  python3 -m unittest discover -s tests -v
+  ```
+- **Menjalankan secara tempatan dengan Wrangler:**
+  ```bash
+  npx wrangler d1 migrations apply kirim-doa-db --local
+  npx wrangler dev
+  ```
 
 ---
 
@@ -156,17 +156,4 @@ Pastikan juga peraturan keselamatan workflow dipatuhi:
 - **Tema Warna:** Forest Green (`#173C32`), Soft Gold (`#D6B879`), Warm Cream (`#F7F5EF`), teks Dark Charcoal, kad putih dengan sudut membulat dan bayang lembut.
 - **Tipografi:** `Inter` untuk teks biasa dan `Noto Naskh Arabic` untuk teks Arab.
 - **Navigasi Bawah (Mobile-First):** 4 menu utama — **Utama**, **Kirim Doa**, **Baca Doa**, dan **Amalan**.
-- **Templat Doa & Amalan Harian:**
-  - Sekurang-kurangnya 10 templat doa boleh sunting (ibu bapa, pasangan, anak-anak, jodoh, zuriat, kesembuhan, rezeki, keampunan, kejayaan dunia akhirat, keluarga & sahabat).
-  - Amalan Harian merangkumi Istighfar, Selawat, Tasbih, Tahmid, Takbir, Doa selepas solat, Zikir pagi/petang, Doa masuk Masjidil Haram, Doa melihat Kaabah, Doa tawaf, dan Doa saie berserta teks Arab, transliterasi Rumi, terjemahan Bahasa Melayu, dan pembilang (*counter*) pilihan.
-- **Polisi Cache PWA:** Aset awam, templat doa, dan Amalan Harian boleh dicache untuk kegunaan luar talian; **Secret Key**, rekod peribadi pengguna, dan doa peribadi yang dinyahsulit tidak boleh dicache sama sekali.
-
----
-
-## Fasa Pembangunan (Pelan Kerja)
-
-1. **Fasa 1 — Prototaip Frontend:** Halaman Utama, Kirim Doa, Baca Doa, Amalan, navigasi bawah Bootstrap 5.3, `manifest.json`, `service-worker.js`, dan data olokan (*mock data*) tempatan.
-2. **Fasa 2 — Pangkalan Data & Backend Python:** `schema.sql`, modul SQLite, modul enkripsi AES-256-GCM, penjanaan Secret Key, pengesahan hash, dan fungsi CRUD.
-3. **Fasa 3 — GitHub Actions Workflows:** Menyiapkan dan menguji lima workflow pengurusan pangkalan data.
-4. **Fasa 4 — Integrasi:** Menyambungkan frontend dengan mekanisme pemprosesan yang disokong serta selamat.
-5. **Fasa 5 — Pengujian:** Menguji enkripsi/dekripsi, Secret Key sah dan tidak sah, penghantaran berganda, pelaksanaan workflow serentak, kerosakan pangkalan data, rekod tamat tempoh, mod luar talian PWA, dan responsif mudah alih.
+- **Polisi Cache PWA:** Aset awam, templat doa, dan Amalan Harian boleh dicache untuk kegunaan luar talian; laluan `/api/*`, *Secret Key*, rekod peribadi pengguna, dan doa yang dinyahsulit tidak dicache sama sekali.

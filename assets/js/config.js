@@ -1,9 +1,6 @@
-// Konfigurasi awam repositori & sambungan backend (TIADA token atau secret key di sini).
+// Konfigurasi awam aplikasi Kirim Doa (Cloudflare Workers + D1).
+// TIADA secret key atau token disimpan di dalam kod frontend.
 export const APP_CONFIG = {
-  githubOwner: "maui2023",
-  githubRepo: "kirim-doa-boleh",
-  githubBranch: "main",
-  // Jika anda hoskan Cloudflare Worker / Relay (rujuk relay/cloudflare-worker.js),
-  // masukkan URL penuh di sini supaya pelawat awam boleh simpan terus tanpa login GitHub.
-  dispatchRelayUrl: ""
+  appDomain: "https://kirim-doa-boleh.mauisabily.workers.dev",
+  apiBasePath: "/api"
 };

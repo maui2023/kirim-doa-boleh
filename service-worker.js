@@ -1,7 +1,7 @@
-const CACHE_NAME = "kirim-doa-public-v3";
+const CACHE_NAME = "kirim-doa-public-v4";
 
 // Only public static assets, templates, and Amalan Harian are cached.
-// NEVER cache Secret Keys, private user records, decrypted doa, pending-doa.json, or doa.db.enc.
+// NEVER cache Secret Keys, private user records, decrypted doa, or /api/* responses.
 const PUBLIC_ASSETS = [
   "./",
   "./index.html",
@@ -21,19 +21,42 @@ const PUBLIC_ASSETS = [
 ];
 
 const NEVER_CACHE_PATTERNS = [
+  /\/api\//i,
   /doa\.db(\.enc)?/i,
   /pending-doa\.json/i,
-  /\/api\//i,
   /secret/i,
-  /unlock/i,
-  /submit-result/i,
-  /api\.github\.com/i,
-  /raw\.githubusercontent\.com/i
+  /unlock/i
 ];
+
+// Browsers reject navigation responses from a Service Worker if response.redirected is true (ERR_FAILED).
+function stripRedirectFlag(response) {
+  if (!response || !response.redirected) {
+    return response;
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers)
+  });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PUBLIC_ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.all(
+        PUBLIC_ASSETS.map(async (assetUrl) => {
+          try {
+            const resp = await fetch(assetUrl, { cache: "no-cache" });
+            if (resp && resp.ok && resp.type === "basic") {
+              const cleanResp = stripRedirectFlag(resp.clone());
+              await cache.put(assetUrl, cleanResp);
+            }
+          } catch {
+            // Skip individual asset errors during install so SW still activates cleanly.
+          }
+        })
+      );
+    })
   );
   self.skipWaiting();
 });
@@ -64,7 +87,25 @@ self.addEventListener("fetch", (event) => {
 
   const requestUrl = new URL(url);
   if (requestUrl.origin !== self.location.origin) {
-    // Do not persist third-party CDN responses in our private cache; network-first fallback.
+    return;
+  }
+
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const clean = stripRedirectFlag(response);
+          if (clean && clean.ok && clean.type === "basic") {
+            const copy = clean.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return clean;
+        })
+        .catch(async () => {
+          const cached = (await caches.match(request)) || (await caches.match("./index.html"));
+          return cached ? stripRedirectFlag(cached) : Response.error();
+        })
+    );
     return;
   }
 
@@ -72,15 +113,16 @@ self.addEventListener("fetch", (event) => {
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((response) => {
-          if (response && response.ok && response.type === "basic") {
-            const copy = response.clone();
+          const clean = stripRedirectFlag(response);
+          if (clean && clean.ok && clean.type === "basic") {
+            const copy = clean.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
-          return response;
+          return clean;
         })
-        .catch(() => cached || caches.match("./index.html"));
+        .catch(() => (cached ? stripRedirectFlag(cached) : Response.error()));
 
-      return cached || networkFetch;
+      return cached ? stripRedirectFlag(cached) : networkFetch;
     })
   );
 });

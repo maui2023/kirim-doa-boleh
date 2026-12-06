@@ -21,7 +21,7 @@
         <h1 class="h5 fw-bold mb-0">Baca Doa</h1>
         <p class="brand-subtitle mb-0">Mohon Izin &amp; Bacakan Di Hadapan Kaabah</p>
       </div>
-      <span class="badge rounded-pill badge-simulasi">SQLite3 Tersulit</span>
+      <span class="badge rounded-pill badge-simulasi">Cloudflare D1</span>
     </div>
   </header>
 
@@ -31,14 +31,9 @@
         <span id="pendingCountLabel" class="small fw-semibold text-secondary d-block">Memuatkan senarai doa...</span>
         <span id="feedMetaLabel" class="small text-muted"></span>
       </div>
-      <div class="d-flex gap-2">
-        <button id="openConnectionModalBtn" type="button" class="btn btn-sm btn-outline-secondary rounded-3" data-bs-toggle="modal" data-bs-target="#connectionSettingsModal" title="Tetapan Sambungan GitHub">
-          <i class="bi bi-gear"></i>
-        </button>
-        <button id="refreshPendingBtn" type="button" class="btn btn-sm btn-krd-outline px-3">
-          <i class="bi bi-arrow-clockwise me-1"></i> Muat Semula
-        </button>
-      </div>
+      <button id="refreshPendingBtn" type="button" class="btn btn-sm btn-krd-outline px-3">
+        <i class="bi bi-arrow-clockwise me-1"></i> Muat Semula
+      </button>
     </div>
 
     <div id="readErrorAlert" class="alert alert-danger small d-none" role="alert"></div>
@@ -46,7 +41,7 @@
     <section id="noPendingDoaCard" class="krd-card text-center d-none">
       <i class="bi bi-inbox fs-1 text-muted"></i>
       <h2 class="h6 fw-bold mt-2">Tiada Doa Menunggu Buat Masa Ini</h2>
-      <p class="small text-secondary mb-3">Tiada doa berstatus menunggu di dalam pangkalan data buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
+      <p class="small text-secondary mb-3">Tiada doa berstatus menunggu di dalam pangkalan data D1 buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
       <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
     </section>
 
@@ -100,39 +95,6 @@
       </button>
     </section>
   </main>
-
-  <!-- Connection Settings Modal -->
-  <div class="modal fade" id="connectionSettingsModal" tabindex="-1" aria-labelledby="connectionSettingsLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-      <div class="modal-content rounded-4">
-        <div class="modal-header">
-          <h2 class="modal-title h6 fw-bold" id="connectionSettingsLabel">Tetapan Sambungan GitHub (Tulis ke doa.db.enc)</h2>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
-        </div>
-        <div class="modal-body">
-          <p class="small text-secondary mb-3">
-            Untuk menanda doa selesai dibaca terus ke <code>doa.db.enc</code> di GitHub, pelayar memerlukan URL Relay atau Token GitHub (disimpan hanya dalam <code>localStorage</code> pelayar anda, tidak pernah dalam kod sumber).
-          </p>
-          <div class="mb-3">
-            <label for="settingRelayUrl" class="form-label small fw-semibold">URL Relay / Worker (Pilihan)</label>
-            <input type="url" class="form-control" id="settingRelayUrl" placeholder="https://kirim-doa-relay.workers.dev">
-          </div>
-          <div class="mb-2">
-            <label for="settingGithubToken" class="form-label small fw-semibold">GitHub Fine-Grained Token (Actions: Read &amp; Write)</label>
-            <input type="password" class="form-control" id="settingGithubToken" placeholder="github_pat_...">
-          </div>
-          <p class="small text-muted mb-0">Kunci enkripsi pangkalan data (<code>DOA_ENCRYPTION_KEY</code>) kekal selamat di dalam GitHub Actions Secrets.</p>
-        </div>
-        <div class="modal-footer justify-content-between">
-          <button type="button" id="clearConnectionSettingsBtn" class="btn btn-sm btn-outline-danger rounded-3">Padam Tetapan</button>
-          <div class="d-flex gap-2">
-            <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">Tutup</button>
-            <button type="button" id="saveConnectionSettingsBtn" class="btn btn-krd-primary px-4">Simpan</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <div class="toast-container position-fixed top-0 end-0 p-3">
     <div id="appToast" class="toast align-items-center border-0" role="alert" aria-live="assertive" aria-atomic="true">
