@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS doa (
 CREATE INDEX IF NOT EXISTS idx_doa_status_created ON doa (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_doa_expires_at ON doa (expires_at);
 
+CREATE TABLE IF NOT EXISTS doa_stats (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    total_submitted INTEGER NOT NULL DEFAULT 0,
+    total_completed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS doa_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,

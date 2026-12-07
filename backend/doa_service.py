@@ -32,7 +32,7 @@ from backend.encryption import (
 MAX_NAME_LENGTH = 100
 MAX_CATEGORY_LENGTH = 60
 MAX_DOA_LENGTH = 2000
-DEFAULT_RETENTION_DAYS = 30
+DEFAULT_RETENTION_DAYS = 90
 DEFAULT_FEED_PATH = Path("data/pending-doa.json")
 DEFAULT_FEED_LIMIT = 5
 VALID_STATUSES = ("pending", "authorized", "completed")
@@ -151,6 +151,7 @@ def submit_doa(
     now = _utc_now()
     expires = now + timedelta(days=max(1, retention_days))
 
+    now_iso = _iso(now)
     conn.execute(
         """
         INSERT INTO doa (
@@ -166,14 +167,24 @@ def submit_doa(
             content,
             resolved_key_hash,
             resolved_payload_encrypted,
-            _iso(now),
+            now_iso,
             _iso(expires),
         ),
+    )
+    conn.execute(
+        """
+        INSERT INTO doa_stats (id, total_submitted, total_completed, updated_at)
+        VALUES (1, 1, 0, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            total_submitted = total_submitted + 1,
+            updated_at = excluded.updated_at
+        """,
+        (now_iso,),
     )
     result = {
         "id": resolved_id,
         "status": "pending",
-        "created_at": _iso(now),
+        "created_at": now_iso,
     }
     if returned_secret_key:
         result["secret_key"] = returned_secret_key
@@ -218,7 +229,7 @@ def list_pending_doa_feed(
         SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
         FROM doa
         WHERE status = 'pending' AND expires_at > ?
-        ORDER BY created_at DESC
+        ORDER BY created_at ASC
         LIMIT ?
         """,
         (now_iso, max(1, limit)),
@@ -357,7 +368,7 @@ def complete_doa(
 ) -> dict[str, str]:
     """Mark a doa as completed after verifying Secret Key."""
     row = conn.execute(
-        "SELECT id, key_hash, status FROM doa WHERE id = ?",
+        "SELECT id, key_hash, status, read_at FROM doa WHERE id = ?",
         (doa_id.strip(),),
     ).fetchone()
     if row is None:
@@ -366,17 +377,47 @@ def complete_doa(
         raise AuthorizationError("Secret Key tidak sah.")
 
     now_iso = _iso(_utc_now())
-    conn.execute(
+    cur = conn.execute(
         """
         UPDATE doa
         SET status = 'completed',
             authorized_at = COALESCE(authorized_at, ?),
             read_at = COALESCE(read_at, ?)
-        WHERE id = ?
+        WHERE id = ? AND status != 'completed'
         """,
         (now_iso, now_iso, row["id"]),
     )
-    return {"id": row["id"], "status": "completed", "read_at": now_iso}
+    if (cur.rowcount or 0) > 0:
+        conn.execute(
+            """
+            INSERT INTO doa_stats (id, total_submitted, total_completed, updated_at)
+            VALUES (1, 0, 1, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                total_completed = total_completed + 1,
+                updated_at = excluded.updated_at
+            """,
+            (now_iso,),
+        )
+    return {"id": row["id"], "status": "completed", "read_at": row["read_at"] or now_iso}
+
+
+def get_doa_stats(conn: sqlite3.Connection) -> dict[str, int]:
+    """Return pending count from active doa rows and cumulative totals from doa_stats."""
+    now_iso = _iso(_utc_now())
+    pending_count = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM doa WHERE status IN ('pending', 'authorized') AND expires_at > ?",
+            (now_iso,),
+        ).fetchone()[0]
+    )
+    stats_row = conn.execute(
+        "SELECT total_submitted, total_completed FROM doa_stats WHERE id = 1"
+    ).fetchone()
+    return {
+        "pending_count": pending_count,
+        "completed_count": int(stats_row["total_completed"]) if stats_row else 0,
+        "total_submitted": int(stats_row["total_submitted"]) if stats_row else 0,
+    }
 
 
 def update_doa_status_admin(

@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -181,13 +182,37 @@ def _secure_delete(path: Path) -> None:
 
 
 def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
-    """Add any newly introduced columns to existing encrypted databases safely."""
+    """Add any newly introduced columns or tables to existing encrypted databases safely."""
     cols = {
         row[1]
         for row in conn.execute("PRAGMA table_info(doa)").fetchall()
     }
     if cols and "payload_encrypted" not in cols:
         conn.execute("ALTER TABLE doa ADD COLUMN payload_encrypted TEXT")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS doa_stats (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            total_submitted INTEGER NOT NULL DEFAULT 0,
+            total_completed INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO doa_stats (id, total_submitted, total_completed, updated_at)
+        SELECT
+            1,
+            COUNT(*),
+            COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0),
+            ?
+        FROM doa
+        """,
+        (now_iso,),
+    )
 
 
 def _apply_schema_and_seed(conn: sqlite3.Connection, schema_path: Path = SCHEMA_PATH) -> None:

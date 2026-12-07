@@ -588,7 +588,8 @@ function initAmalanPage() {
 function initHomePage() {
   const pendingEl = document.getElementById("homePendingCount");
   const completedEl = document.getElementById("homeCompletedCount");
-  if (!pendingEl && !completedEl) {
+  const submittedEl = document.getElementById("homeSubmittedCount");
+  if (!pendingEl && !completedEl && !submittedEl) {
     return;
   }
 
@@ -600,6 +601,9 @@ function initHomePage() {
       if (completedEl) {
         completedEl.textContent = String(stats?.completed_count ?? 0);
       }
+      if (submittedEl) {
+        submittedEl.textContent = String(stats?.total_submitted ?? 0);
+      }
     })
     .catch(() => {
       if (pendingEl) {
@@ -607,6 +611,9 @@ function initHomePage() {
       }
       if (completedEl) {
         completedEl.textContent = "-";
+      }
+      if (submittedEl) {
+        submittedEl.textContent = "-";
       }
     });
 }

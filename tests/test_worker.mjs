@@ -99,14 +99,19 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
     submitted.push(data);
   }
 
-  // Pending feed returns max 5 items, with encrypted payload and no plaintext PII
+  // Pending feed returns max 5 earliest items (FIFO), with encrypted payload and no plaintext PII
   const pendingRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
   assert.equal(pendingRes.status, 200);
   const feed = await pendingRes.json();
   assert.equal(feed.total_pending, 6);
   assert.equal(feed.items.length, 5);
+  assert.deepEqual(
+    feed.items.map((item) => item.id),
+    submitted.slice(0, 5).map((item) => item.id)
+  );
 
   const firstItem = feed.items[0];
+  assert.equal(firstItem.id, submitted[0].id);
   assert.equal("sender_name" in firstItem, false);
   assert.equal("doa_content" in firstItem, false);
   assert.equal("key_hash" in firstItem, false);
@@ -119,42 +124,42 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
     new Request("https://example.workers.dev/api/unlock", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: "KRD-WRONG-0000" })
+      body: JSON.stringify({ doa_id: submitted[0].id, secret_key: "KRD-WRONG-0000" })
     }),
     env
   );
   assert.equal(badUnlockRes.status, 403);
 
-  // Correct Secret Key unlocks
+  // Correct Secret Key unlocks earliest item
   const goodUnlockRes = await worker.fetch(
     new Request("https://example.workers.dev/api/unlock", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: submitted[5].secret_key })
+      body: JSON.stringify({ doa_id: submitted[0].id, secret_key: submitted[0].secret_key })
     }),
     env
   );
   assert.equal(goodUnlockRes.status, 200);
   const unlocked = await goodUnlockRes.json();
   assert.equal(unlocked.status, "authorized");
-  assert.equal(unlocked.sender_name, "Pengirim 5");
-  assert.equal(unlocked.doa_content, "Kandungan doa rahsia 5");
+  assert.equal(unlocked.sender_name, "Pengirim 0");
+  assert.equal(unlocked.doa_content, "Kandungan doa rahsia 0");
 
   // Unlocked (authorized) item remains in pending list until completed
   const pendingUnlockedRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
   assert.equal(pendingUnlockedRes.status, 200);
   const feedUnlocked = await pendingUnlockedRes.json();
   assert.equal(feedUnlocked.total_pending, 6);
-  const authorizedItem = feedUnlocked.items.find((item) => item.id === submitted[5].id);
+  const authorizedItem = feedUnlocked.items.find((item) => item.id === submitted[0].id);
   assert.ok(authorizedItem);
   assert.equal(authorizedItem.status, "authorized");
 
-  // Complete removes from pending list
+  // Complete removes earliest item from pending list and surfaces the 6th item
   const completeRes = await worker.fetch(
     new Request("https://example.workers.dev/api/complete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doa_id: submitted[5].id, secret_key: submitted[5].secret_key })
+      body: JSON.stringify({ doa_id: submitted[0].id, secret_key: submitted[0].secret_key })
     }),
     env
   );
@@ -163,7 +168,11 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
   const pendingAfterRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
   const feedAfter = await pendingAfterRes.json();
   assert.equal(feedAfter.total_pending, 5);
-  assert.equal(feedAfter.items.some((item) => item.id === submitted[5].id), false);
+  assert.equal(feedAfter.items.some((item) => item.id === submitted[0].id), false);
+  assert.deepEqual(
+    feedAfter.items.map((item) => item.id),
+    submitted.slice(1, 6).map((item) => item.id)
+  );
 });
 
 test("Client WebCrypto (assets/js/doa.js) integrates end-to-end with Worker D1 API", async () => {
@@ -305,6 +314,7 @@ test("GET /api/stats and fetchDoaStats return accurate pending and completed cou
   const emptyStats = await clientDoa.fetchDoaStats();
   assert.equal(emptyStats.pending_count, 0);
   assert.equal(emptyStats.completed_count, 0);
+  assert.equal(emptyStats.total_submitted, 0);
 
   const d1 = await clientDoa.submitDoa({
     senderName: "Ali",
@@ -319,14 +329,33 @@ test("GET /api/stats and fetchDoaStats return accurate pending and completed cou
     doaContent: "Doa 2."
   });
 
+  // Verify 90-day retention window on submitted records
+  const rowD1 = await env.DB.prepare("SELECT created_at, expires_at FROM doa WHERE id = ?")
+    .bind(d1.id)
+    .first();
+  const retentionDays = (Date.parse(rowD1.expires_at) - Date.parse(rowD1.created_at)) / (24 * 60 * 60 * 1000);
+  assert.equal(Math.round(retentionDays), 90);
+
   const statsPending = await clientDoa.fetchDoaStats();
   assert.equal(statsPending.pending_count, 2);
   assert.equal(statsPending.completed_count, 0);
+  assert.equal(statsPending.total_submitted, 2);
 
   await clientDoa.completeDoa(d1.id, d1.secretKey);
+  // Repeated complete call must not double-count total_completed
+  await clientDoa.completeDoa(d1.id, d1.secretKey);
+
   const statsAfterOneComplete = await clientDoa.fetchDoaStats();
   assert.equal(statsAfterOneComplete.pending_count, 1);
   assert.equal(statsAfterOneComplete.completed_count, 1);
+  assert.equal(statsAfterOneComplete.total_submitted, 2);
+
+  // Deleting old completed row from doa must not reduce cumulative doa_stats
+  await env.DB.prepare("DELETE FROM doa WHERE id = ?").bind(d1.id).run();
+  const statsAfterPurge = await clientDoa.fetchDoaStats();
+  assert.equal(statsAfterPurge.pending_count, 1);
+  assert.equal(statsAfterPurge.completed_count, 1);
+  assert.equal(statsAfterPurge.total_submitted, 2);
 
   // Verify d2 is still counted
   assert.ok(d2.id);

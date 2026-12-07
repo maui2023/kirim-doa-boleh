@@ -12,7 +12,7 @@ const MIN_PASSPHRASE_LENGTH = 16;
 const MAX_NAME_LENGTH = 100;
 const MAX_CATEGORY_LENGTH = 60;
 const MAX_DOA_LENGTH = 2000;
-const DEFAULT_RETENTION_DAYS = 30;
+const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_FEED_LIMIT = 5;
 const SECRET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -290,6 +290,29 @@ async function ensureSchema(db) {
   await db
     .prepare("CREATE INDEX IF NOT EXISTS idx_doa_expires_at ON doa (expires_at)")
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS doa_stats (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        total_submitted INTEGER NOT NULL DEFAULT 0,
+        total_completed INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO doa_stats (id, total_submitted, total_completed, updated_at)
+       SELECT
+         1,
+         COUNT(*),
+         COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0),
+         ?
+       FROM doa`
+    )
+    .bind(nowIso)
+    .run();
 }
 
 async function readJsonBody(request) {
@@ -326,18 +349,24 @@ async function handleStats(env) {
   await ensureSchema(env.DB);
   const nowIso = new Date().toISOString();
 
-  const row = await env.DB.prepare(
-    `SELECT
-       SUM(CASE WHEN status IN ('pending', 'authorized') AND expires_at > ? THEN 1 ELSE 0 END) AS pending_count,
-       SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count
-     FROM doa`
+  const pendingRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS pending_count
+     FROM doa
+     WHERE status IN ('pending', 'authorized') AND expires_at > ?`
   )
     .bind(nowIso)
     .first();
 
+  const statsRow = await env.DB.prepare(
+    `SELECT total_submitted, total_completed
+     FROM doa_stats
+     WHERE id = 1`
+  ).first();
+
   return jsonResponse({
-    pending_count: Number(row?.pending_count || 0),
-    completed_count: Number(row?.completed_count || 0)
+    pending_count: Number(pendingRow?.pending_count || 0),
+    completed_count: Number(statsRow?.total_completed || 0),
+    total_submitted: Number(statsRow?.total_submitted || 0)
   });
 }
 
@@ -356,7 +385,7 @@ async function handlePending(env) {
     `SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
      FROM doa
      WHERE status IN ('pending', 'authorized') AND expires_at > ?
-     ORDER BY created_at DESC
+     ORDER BY created_at ASC
      LIMIT ?`
   )
     .bind(nowIso, DEFAULT_FEED_LIMIT)
@@ -460,6 +489,16 @@ async function handleSubmit(request, env) {
     )
     .run();
 
+  await env.DB.prepare(
+    `INSERT INTO doa_stats (id, total_submitted, total_completed, updated_at)
+     VALUES (1, 1, 0, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       total_submitted = total_submitted + 1,
+       updated_at = excluded.updated_at`
+  )
+    .bind(createdAt)
+    .run();
+
   const responsePayload = {
     id: doaId,
     status: "pending",
@@ -544,7 +583,7 @@ async function handleComplete(request, env) {
     throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
   }
 
-  const row = await env.DB.prepare("SELECT id, key_hash, status FROM doa WHERE id = ?")
+  const row = await env.DB.prepare("SELECT id, key_hash, status, read_at FROM doa WHERE id = ?")
     .bind(doaId)
     .first();
   if (!row) {
@@ -557,20 +596,32 @@ async function handleComplete(request, env) {
   }
 
   const nowIso = new Date().toISOString();
-  await env.DB.prepare(
+  const updateRes = await env.DB.prepare(
     `UPDATE doa
      SET status = 'completed',
          authorized_at = COALESCE(authorized_at, ?),
          read_at = COALESCE(read_at, ?)
-     WHERE id = ?`
+     WHERE id = ? AND status != 'completed'`
   )
     .bind(nowIso, nowIso, row.id)
     .run();
 
+  if (Number(updateRes?.meta?.changes || 0) > 0) {
+    await env.DB.prepare(
+      `INSERT INTO doa_stats (id, total_submitted, total_completed, updated_at)
+       VALUES (1, 0, 1, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         total_completed = total_completed + 1,
+         updated_at = excluded.updated_at`
+    )
+      .bind(nowIso)
+      .run();
+  }
+
   return jsonResponse({
     id: row.id,
     status: "completed",
-    read_at: nowIso
+    read_at: row.read_at || nowIso
   });
 }
 

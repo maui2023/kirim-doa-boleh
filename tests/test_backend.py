@@ -16,10 +16,12 @@ from backend.database import (
     verify_encrypted_database,
 )
 from backend.doa_service import (
+    DEFAULT_RETENTION_DAYS,
     AuthorizationError,
     ValidationError,
     complete_doa,
     export_pending_feed,
+    get_doa_stats,
     maintain_database,
     request_pending_doa,
     submit_doa,
@@ -154,20 +156,49 @@ class DatabaseAndServiceTests(unittest.TestCase):
         with self.assertRaises(EncryptionError):
             verify_encrypted_database(enc_path=self.enc_path)
 
-    def test_expired_and_completed_cleanup(self) -> None:
+    def test_expired_and_completed_cleanup_preserves_stats(self) -> None:
+        self.assertEqual(DEFAULT_RETENTION_DAYS, 90)
         key = load_key()
         with encrypted_db_session(enc_path=self.enc_path) as conn:
-            sub = submit_doa(
+            sub1 = submit_doa(
                 conn,
                 key,
                 sender_name="Zaid",
                 sender_phone="0139998888",
-                doa_content="Doa ringkas",
+                doa_content="Doa ringkas 1",
             )
+            sub2 = submit_doa(
+                conn,
+                key,
+                sender_name="Amin",
+                sender_phone="0139998889",
+                doa_content="Doa ringkas 2",
+            )
+            row1 = conn.execute(
+                "SELECT created_at, expires_at FROM doa WHERE id = ?",
+                (sub1["id"],),
+            ).fetchone()
+            delta_days = (
+                datetime.fromisoformat(row1["expires_at"]) - datetime.fromisoformat(row1["created_at"])
+            ).days
+            self.assertEqual(delta_days, 90)
+
+            complete_doa(conn, sub2["id"], sub2["secret_key"])
+            # Repeated complete must not double-count total_completed
+            complete_doa(conn, sub2["id"], sub2["secret_key"])
+
             past = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
-            conn.execute("UPDATE doa SET expires_at = ? WHERE id = ?", (past, sub["id"]))
+            conn.execute("UPDATE doa SET expires_at = ? WHERE id = ?", (past, sub1["id"]))
+            conn.execute("UPDATE doa SET read_at = ? WHERE id = ?", (past, sub2["id"]))
+
             res = maintain_database(conn, completed_retention_days=7)
             self.assertEqual(res["deleted_expired"], 1)
+            self.assertEqual(res["deleted_completed"], 1)
+
+            stats = get_doa_stats(conn)
+            self.assertEqual(stats["pending_count"], 0)
+            self.assertEqual(stats["completed_count"], 1)
+            self.assertEqual(stats["total_submitted"], 2)
 
     def test_payload_encryption_and_feed_export(self) -> None:
         import json
@@ -214,25 +245,37 @@ class DatabaseAndServiceTests(unittest.TestCase):
 
             written = json.loads(feed_path.read_text(encoding="utf-8"))
             self.assertEqual(len(written["items"]), 5)
-            newest = written["items"][0]
-            self.assertEqual(newest["id"], client_id)
-            self.assertEqual(newest["sender_phone_display"], "+6019-876 5432")
-            self.assertTrue(newest["whatsapp_url"].startswith("https://wa.me/60198765432?text="))
-            self.assertNotIn("sender_name", newest)
-            self.assertNotIn("doa_content", newest)
-            self.assertNotIn("key_hash", newest)
+            self.assertEqual(
+                [item["id"] for item in written["items"]],
+                [item["id"] for item in created_ids[:5]],
+            )
 
-            decrypted = decrypt_doa_payload(newest["payload_encrypted"], client_key, client_id)
-            self.assertEqual(decrypted["sender_name"], "Hafiz")
-            self.assertEqual(decrypted["doa_content"], "Doa khas dari pelayar")
+            oldest = written["items"][0]
+            self.assertEqual(oldest["id"], created_ids[0]["id"])
+            self.assertEqual(oldest["sender_phone_display"], "+6012-345 6780")
+            self.assertTrue(oldest["whatsapp_url"].startswith("https://wa.me/60123456780?text="))
+            self.assertNotIn("sender_name", oldest)
+            self.assertNotIn("doa_content", oldest)
+            self.assertNotIn("key_hash", oldest)
+
+            decrypted = decrypt_doa_payload(
+                oldest["payload_encrypted"], created_ids[0]["secret_key"], created_ids[0]["id"]
+            )
+            self.assertEqual(decrypted["sender_name"], "Pengirim 0")
+            self.assertEqual(decrypted["doa_content"], "Kandungan doa rahsia 0")
             with self.assertRaises(EncryptionError):
-                decrypt_doa_payload(newest["payload_encrypted"], "KRD-WRONG-KEY1", client_id)
+                decrypt_doa_payload(oldest["payload_encrypted"], "KRD-WRONG-KEY1", created_ids[0]["id"])
 
-            # Complete directly from pending and verify feed removes it
-            complete_doa(conn, client_id, client_key)
+            # Complete two earliest items so client-encrypted item enters the 5-item FIFO feed
+            complete_doa(conn, created_ids[0]["id"], created_ids[0]["secret_key"])
+            complete_doa(conn, created_ids[1]["id"], created_ids[1]["secret_key"])
             feed_after = export_pending_feed(conn, key, output_path=feed_path, limit=5)
-            self.assertEqual(feed_after["total_pending"], 6)
-            self.assertNotIn(client_id, [item["id"] for item in feed_after["items"]])
+            self.assertEqual(feed_after["total_pending"], 5)
+            self.assertEqual(feed_after["items"][0]["id"], created_ids[2]["id"])
+            client_item = next(item for item in feed_after["items"] if item["id"] == client_id)
+            decrypted_client = decrypt_doa_payload(client_item["payload_encrypted"], client_key, client_id)
+            self.assertEqual(decrypted_client["sender_name"], "Hafiz")
+            self.assertEqual(decrypted_client["doa_content"], "Doa khas dari pelayar")
 
     def test_http_server_real_db_roundtrip(self) -> None:
         import json

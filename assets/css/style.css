@@ -102,6 +102,10 @@ body {
   color: #7CE0AE;
 }
 
+.hero-stat-pill-total i {
+  color: #93C5FD;
+}
+
 .btn-krd-primary {
   background-color: var(--krd-primary);
   border-color: var(--krd-primary);
