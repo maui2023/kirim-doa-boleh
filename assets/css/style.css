@@ -52,6 +52,7 @@ body {
 }
 
 .hero-image-wrap {
+  position: relative;
   border-radius: var(--krd-radius);
   overflow: hidden;
   box-shadow: var(--krd-shadow);
@@ -63,6 +64,42 @@ body {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.hero-stats-overlay {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.hero-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(23, 36, 30, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+  font-size: 0.8rem;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.hero-stat-pill i {
+  color: #F4D078;
+}
+
+.hero-stat-pill-done i {
+  color: #7CE0AE;
 }
 
 .btn-krd-primary {

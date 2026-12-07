@@ -286,3 +286,66 @@ test("unlockDoaByKey and /api/unlock support key-only lookup and completed statu
   );
 });
 
+test("GET /api/stats and fetchDoaStats return accurate pending and completed counts", async () => {
+  const env = createEnv();
+
+  globalThis.window = {
+    crypto: webcrypto,
+    location: { protocol: "https:", hostname: "kirim-doa-boleh.mauisabily.workers.dev", pathname: "/index.html" }
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input).startsWith("/")
+      ? `https://kirim-doa-boleh.mauisabily.workers.dev${input}`
+      : String(input);
+    return worker.fetch(new Request(url, init), env);
+  };
+
+  const clientDoa = await import("../assets/js/doa.js");
+
+  const emptyStats = await clientDoa.fetchDoaStats();
+  assert.equal(emptyStats.pending_count, 0);
+  assert.equal(emptyStats.completed_count, 0);
+
+  const d1 = await clientDoa.submitDoa({
+    senderName: "Ali",
+    senderPhone: "012-111 2222",
+    category: "Keluarga",
+    doaContent: "Doa 1."
+  });
+  const d2 = await clientDoa.submitDoa({
+    senderName: "Badrul",
+    senderPhone: "013-333 4444",
+    category: "Rezeki",
+    doaContent: "Doa 2."
+  });
+
+  const statsPending = await clientDoa.fetchDoaStats();
+  assert.equal(statsPending.pending_count, 2);
+  assert.equal(statsPending.completed_count, 0);
+
+  await clientDoa.completeDoa(d1.id, d1.secretKey);
+  const statsAfterOneComplete = await clientDoa.fetchDoaStats();
+  assert.equal(statsAfterOneComplete.pending_count, 1);
+  assert.equal(statsAfterOneComplete.completed_count, 1);
+
+  // Verify d2 is still counted
+  assert.ok(d2.id);
+});
+
+test("DOA_TEMPLATES use {nama} placeholders without -ku or kami", async () => {
+  const { DOA_TEMPLATES } = await import("../assets/js/templates.js");
+  assert.equal(DOA_TEMPLATES.length, 10);
+
+  for (const tpl of DOA_TEMPLATES) {
+    assert.ok(tpl.content.includes("{nama}"), `Template ${tpl.id} missing {nama}`);
+    assert.ok(!/\b\w+ku\b/i.test(tpl.content), `Template ${tpl.id} still has -ku: ${tpl.content}`);
+    assert.ok(!/\bkami\b/i.test(tpl.content), `Template ${tpl.id} still has kami: ${tpl.content}`);
+  }
+
+  const byId = Object.fromEntries(DOA_TEMPLATES.map((t) => [t.id, t.content]));
+  assert.ok(byId[2].includes("{nama} dan pasangannya"));
+  assert.ok(byId[5].includes("{nama} dan pasangannya"));
+  assert.ok(byId[6].includes("kesakitan {nama}"));
+  assert.ok(byId[9].includes("keluarga {nama}"));
+});
+

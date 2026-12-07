@@ -2,6 +2,7 @@ import { AMALAN_HARIAN, DOA_CATEGORIES, DOA_TEMPLATES } from "./templates.js";
 import {
   checkApiHealth,
   completeDoa,
+  fetchDoaStats,
   fetchPendingDoaFeed,
   submitDoa,
   unlockDoaByKey,
@@ -113,11 +114,37 @@ function initSubmitPage() {
   contentInput.addEventListener("input", updateCharCount);
   updateCharCount();
 
+  let lastAppliedNameToken = "";
+
+  const formatTemplateWithSender = (rawContent, senderName) => {
+    const token = (senderName || "").trim() || "[Nama Pengirim]";
+    return {
+      text: rawContent.replaceAll("{nama}", token),
+      token
+    };
+  };
+
   templateSelect.addEventListener("change", () => {
     const selected = DOA_TEMPLATES.find((t) => String(t.id) === templateSelect.value);
     if (selected) {
-      contentInput.value = selected.content;
+      const formatted = formatTemplateWithSender(selected.content, nameInput.value);
+      contentInput.value = formatted.text;
+      lastAppliedNameToken = formatted.token;
       categorySelect.value = selected.category;
+      updateCharCount();
+    } else {
+      lastAppliedNameToken = "";
+    }
+  });
+
+  nameInput.addEventListener("input", () => {
+    if (!lastAppliedNameToken || !contentInput.value.includes(lastAppliedNameToken)) {
+      return;
+    }
+    const nextToken = nameInput.value.trim() || "[Nama Pengirim]";
+    if (nextToken !== lastAppliedNameToken) {
+      contentInput.value = contentInput.value.replaceAll(lastAppliedNameToken, nextToken);
+      lastAppliedNameToken = nextToken;
       updateCharCount();
     }
   });
@@ -128,7 +155,8 @@ function initSubmitPage() {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const phoneCheck = validateMalaysianPhone(phoneInput.value);
-    if (!nameInput.value.trim()) {
+    const trimmedName = nameInput.value.trim();
+    if (!trimmedName) {
       showToast("Sila masukkan nama pengirim.", "danger");
       nameInput.focus();
       return;
@@ -138,14 +166,28 @@ function initSubmitPage() {
       phoneInput.focus();
       return;
     }
+
+    if (contentInput.value.includes("[Nama Pengirim]") || contentInput.value.includes("{nama}")) {
+      contentInput.value = contentInput.value
+        .replaceAll("[Nama Pengirim]", trimmedName)
+        .replaceAll("{nama}", trimmedName);
+      lastAppliedNameToken = trimmedName;
+      updateCharCount();
+    }
+
     if (!contentInput.value.trim()) {
       showToast("Sila masukkan kandungan doa.", "danger");
       contentInput.focus();
       return;
     }
+    if (contentInput.value.includes("[Nama Pengirim]") || contentInput.value.includes("{nama}")) {
+      showToast("Sila gantikan penanda nama pengirim di dalam teks doa.", "danger");
+      contentInput.focus();
+      return;
+    }
 
     pendingPayload = {
-      senderName: nameInput.value.trim(),
+      senderName: trimmedName,
       senderPhone: phoneInput.value.trim(),
       category: categorySelect.value,
       doaContent: contentInput.value.trim()
@@ -543,8 +585,35 @@ function initAmalanPage() {
   render("Semua");
 }
 
+function initHomePage() {
+  const pendingEl = document.getElementById("homePendingCount");
+  const completedEl = document.getElementById("homeCompletedCount");
+  if (!pendingEl && !completedEl) {
+    return;
+  }
+
+  fetchDoaStats()
+    .then((stats) => {
+      if (pendingEl) {
+        pendingEl.textContent = String(stats?.pending_count ?? 0);
+      }
+      if (completedEl) {
+        completedEl.textContent = String(stats?.completed_count ?? 0);
+      }
+    })
+    .catch(() => {
+      if (pendingEl) {
+        pendingEl.textContent = "-";
+      }
+      if (completedEl) {
+        completedEl.textContent = "-";
+      }
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   registerServiceWorker();
+  initHomePage();
   initSubmitPage();
   initReadPage();
   initAmalanPage();

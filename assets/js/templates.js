@@ -18,70 +18,70 @@ export const DOA_TEMPLATES = [
     title: "Doa Untuk Ibu dan Ayah",
     category: "Keluarga",
     content:
-      "Ya Allah, ampunilah dosa kedua ibu bapaku, rahmatilah mereka berdua sebagaimana mereka mendidikku sewaktu kecil. Kurniakanlah kepada mereka kesihatan yang baik, ketenangan hati, dan syurga-Mu."
+      "Ya Allah, ampunilah dosa kedua ibu bapa {nama}, rahmatilah mereka berdua sebagaimana mereka mendidik {nama} sewaktu kecil. Kurniakanlah kepada mereka kesihatan yang baik, ketenangan hati, dan syurga-Mu."
   },
   {
     id: 2,
     title: "Doa Untuk Pasangan",
     category: "Pasangan",
     content:
-      "Ya Allah, berkatilah hubungan kami, lembutkanlah hati kami untuk saling menyayangi dan memahami kerana-Mu, serta jadikanlah rumah tangga kami sumber sakinah, mawaddah dan rahmah."
+      "Ya Allah, berkatilah hubungan {nama} dan pasangannya, lembutkanlah hati mereka untuk saling menyayangi dan memahami kerana-Mu, serta jadikanlah rumah tangga mereka sumber sakinah, mawaddah dan rahmah."
   },
   {
     id: 3,
     title: "Doa Untuk Anak-Anak",
     category: "Keluarga",
     content:
-      "Ya Allah, jadikanlah anak-anakku anak yang soleh dan solehah, taat kepada-Mu dan berbakti kepada kedua ibu bapanya. Lindungilah mereka serta kurniakanlah ilmu yang bermanfaat."
+      "Ya Allah, jadikanlah anak-anak {nama} anak yang soleh dan solehah, taat kepada-Mu dan berbakti kepada kedua ibu bapanya. Lindungilah mereka serta kurniakanlah ilmu yang bermanfaat."
   },
   {
     id: 4,
     title: "Doa Memohon Jodoh",
     category: "Jodoh",
     content:
-      "Ya Allah, kurniakanlah kepadaku pasangan hidup yang beriman, berakhlak mulia, dan mampu membimbingku menuju keredhaan-Mu pada waktu yang terbaik menurut ketentuan-Mu."
+      "Ya Allah, kurniakanlah kepada {nama} pasangan hidup yang beriman, berakhlak mulia, dan mampu membimbing {nama} menuju keredhaan-Mu pada waktu yang terbaik menurut ketentuan-Mu."
   },
   {
     id: 5,
     title: "Doa Memohon Zuriat",
     category: "Zuriat",
     content:
-      "Ya Allah, kurniakanlah kepada kami zuriat yang baik, sihat, dan soleh sebagai penyejuk mata kami. Sesungguhnya Engkau Maha Mendengar segala doa."
+      "Ya Allah, kurniakanlah kepada {nama} dan pasangannya zuriat yang baik, sihat, dan soleh sebagai penyejuk mata mereka. Sesungguhnya Engkau Maha Mendengar segala doa."
   },
   {
     id: 6,
     title: "Doa Kesembuhan",
     category: "Kesihatan",
     content:
-      "Ya Allah, Tuhan sekalian manusia, hilangkanlah kesakitan ini dan sembuhkanlah dengan kesembuhan yang sempurna tanpa meninggalkan sebarang penyakit."
+      "Ya Allah, Tuhan sekalian manusia, hilangkanlah kesakitan {nama} dan sembuhkanlah dengan kesembuhan yang sempurna tanpa meninggalkan sebarang penyakit."
   },
   {
     id: 7,
     title: "Doa Murah Rezeki",
     category: "Rezeki",
     content:
-      "Ya Allah, luaskanlah rezekiku yang halal lagi diberkati, cukupkanlah keperluanku dengan kurniaan-Mu, dan jauhkanlah diriku daripada rezeki yang haram serta bebanan hutang."
+      "Ya Allah, luaskanlah rezeki {nama} yang halal lagi diberkati, cukupkanlah keperluan {nama} dengan kurniaan-Mu, dan jauhkanlah diri {nama} daripada rezeki yang haram serta bebanan hutang."
   },
   {
     id: 8,
     title: "Doa Keampunan",
     category: "Keampunan",
     content:
-      "Ya Allah, ampunilah segala dosaku yang lalu dan yang akan datang, yang tersembunyi mahupun yang nyata. Terimalah taubatku dan tetapkanlah hatiku di atas ketaatan."
+      "Ya Allah, ampunilah segala dosa {nama} yang lalu dan yang akan datang, yang tersembunyi mahupun yang nyata. Terimalah taubat {nama} dan tetapkanlah hati {nama} di atas ketaatan."
   },
   {
     id: 9,
     title: "Doa Kejayaan Dunia dan Akhirat",
     category: "Kejayaan",
     content:
-      "Ya Allah, kurniakanlah kepada kami kebaikan di dunia dan kebaikan di akhirat, permudahkanlah segala urusan kami, dan lindungilah kami daripada azab neraka."
+      "Ya Allah, kurniakanlah kepada keluarga {nama} kebaikan di dunia dan kebaikan di akhirat, permudahkanlah segala urusan mereka, dan lindungilah mereka daripada azab neraka."
   },
   {
     id: 10,
     title: "Doa Untuk Keluarga dan Sahabat",
     category: "Keluarga",
     content:
-      "Ya Allah, peliharalah seluruh ahli keluargaku dan sahabat-sahabatku di mana sahaja mereka berada. Satukanlah hati kami dalam kebaikan dan permudahkanlah urusan hidup mereka."
+      "Ya Allah, peliharalah seluruh ahli keluarga {nama} dan sahabat-sahabat {nama} di mana sahaja mereka berada. Satukanlah hati mereka dalam kebaikan dan permudahkanlah urusan hidup mereka."
   }
 ];
 

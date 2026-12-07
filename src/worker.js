@@ -322,6 +322,25 @@ async function handleHealth(env) {
   });
 }
 
+async function handleStats(env) {
+  await ensureSchema(env.DB);
+  const nowIso = new Date().toISOString();
+
+  const row = await env.DB.prepare(
+    `SELECT
+       SUM(CASE WHEN status IN ('pending', 'authorized') AND expires_at > ? THEN 1 ELSE 0 END) AS pending_count,
+       SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count
+     FROM doa`
+  )
+    .bind(nowIso)
+    .first();
+
+  return jsonResponse({
+    pending_count: Number(row?.pending_count || 0),
+    completed_count: Number(row?.completed_count || 0)
+  });
+}
+
 async function handlePending(env) {
   await ensureSchema(env.DB);
   const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
@@ -566,6 +585,9 @@ export default {
       try {
         if (request.method === "GET" && url.pathname === "/api/health") {
           return await handleHealth(env);
+        }
+        if (request.method === "GET" && url.pathname === "/api/stats") {
+          return await handleStats(env);
         }
         if (request.method === "GET" && url.pathname === "/api/pending") {
           return await handlePending(env);

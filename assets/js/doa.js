@@ -232,6 +232,16 @@ export async function checkApiHealth() {
   return data;
 }
 
+export async function fetchDoaStats() {
+  const url = await apiUrl("/stats");
+  const resp = await fetch(`${url}?_t=${Date.now()}`, { cache: "no-store" });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `Gagal memuatkan statistik doa (${resp.status}).`);
+  }
+  return data;
+}
+
 export async function fetchPendingDoaFeed() {
   const url = await apiUrl("/pending");
   const resp = await fetch(`${url}?_t=${Date.now()}`, { cache: "no-store" });
