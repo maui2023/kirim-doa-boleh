@@ -4,7 +4,7 @@ import {
   completeDoa,
   fetchPendingDoaFeed,
   submitDoa,
-  unlockPendingDoa,
+  unlockDoaByKey,
   validateMalaysianPhone
 } from "./doa.js";
 
@@ -217,9 +217,6 @@ function initReadPage() {
   const pendingListSection = document.getElementById("pendingDoaListSection");
   const pendingListEl = document.getElementById("pendingDoaList");
   const pendingCard = document.getElementById("pendingDoaCard");
-  const refBadge = document.getElementById("pendingDoaRef");
-  const catBadge = document.getElementById("pendingDoaCategory");
-  const timeBadge = document.getElementById("pendingDoaTime");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
   const unlockedModalEl = document.getElementById("unlockedDoaModal");
@@ -256,19 +253,9 @@ function initReadPage() {
     if (!pending) {
       return;
     }
-    if (activeDoaId !== pending.id) {
-      activeSecretKey = null;
-      secretKeyInput.value = "";
-    }
 
     activeDoaId = pending.id;
-    pendingCard.classList.remove("d-none");
-    refBadge.textContent = `Rujukan: ${pending.id.slice(0, 8).toUpperCase()}`;
-    catBadge.textContent = pending.category;
-    if (timeBadge) {
-      timeBadge.textContent = formatDoaTimestamp(pending.created_at) || "-";
-    }
-
+    pendingCard?.classList.remove("d-none");
     highlightActiveQueueItem();
 
     if (focusInput) {
@@ -383,7 +370,7 @@ function initReadPage() {
           countLabel.textContent = "Tiada doa menunggu";
         }
         pendingListSection?.classList.add("d-none");
-        pendingCard.classList.add("d-none");
+        pendingCard?.classList.remove("d-none");
         emptyState.classList.remove("d-none");
         return;
       }
@@ -392,16 +379,19 @@ function initReadPage() {
         countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} doa menunggu`;
       }
       emptyState.classList.add("d-none");
+      pendingCard?.classList.remove("d-none");
       pendingListSection?.classList.remove("d-none");
       renderPendingList();
 
-      const selected = pendingItems.find((item) => item.id === activeDoaId) || pendingItems[0];
-      selectPendingDoa(selected);
+      if (!pendingItems.some((item) => item.id === activeDoaId)) {
+        activeDoaId = null;
+      }
+      highlightActiveQueueItem();
     } catch (err) {
       pendingItems = [];
       activeDoaId = null;
       pendingListSection?.classList.add("d-none");
-      pendingCard.classList.add("d-none");
+      pendingCard?.classList.add("d-none");
       emptyState.classList.add("d-none");
       if (countLabel) {
         countLabel.textContent = "Gagal memuatkan data";
@@ -417,15 +407,12 @@ function initReadPage() {
 
   unlockForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const selectedItem = pendingItems.find((item) => item.id === activeDoaId);
-    if (!selectedItem) {
-      showToast("Tiada doa menunggu dipilih.", "warning");
-      return;
-    }
     try {
       const enteredKey = secretKeyInput.value.trim();
-      const unlocked = await unlockPendingDoa(selectedItem, enteredKey);
+      const unlocked = await unlockDoaByKey(pendingItems, enteredKey);
+      activeDoaId = unlocked.id;
       activeSecretKey = enteredKey;
+      highlightActiveQueueItem();
       unlockedSender.textContent = unlocked.sender_name;
       unlockedCategory.textContent = unlocked.category;
       unlockedContent.textContent = unlocked.doa_content;

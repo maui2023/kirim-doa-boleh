@@ -285,6 +285,43 @@ export async function unlockPendingDoa(pendingItem, secretKey) {
   };
 }
 
+export async function unlockDoaByKey(pendingItems, secretKey) {
+  const normalizedKey = (secretKey || "").trim().toUpperCase();
+  if (!normalizedKey) {
+    throw new Error("Secret Key wajib diisi.");
+  }
+
+  const items = Array.isArray(pendingItems) ? pendingItems : [];
+  for (const item of items) {
+    if (!item || !item.id || !item.payload_encrypted) {
+      continue;
+    }
+    try {
+      return await unlockPendingDoa(item, normalizedKey);
+    } catch {
+      // Try next pending item when key does not match this record.
+    }
+  }
+
+  const url = await apiUrl("/unlock");
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ secret_key: normalizedKey })
+  });
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(body.error || "Secret Key tidak sah.");
+  }
+
+  return {
+    id: body.id,
+    sender_name: body.sender_name,
+    category: body.category || "Umum",
+    doa_content: body.doa_content
+  };
+}
+
 export async function submitDoa({ senderName, senderPhone, category, doaContent }) {
   const phoneCheck = validateMalaysianPhone(senderPhone);
   if (!phoneCheck.valid) {

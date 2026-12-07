@@ -457,30 +457,36 @@ async function handleUnlock(request, env) {
   const body = await readJsonBody(request);
   const doaId = String(body.doa_id || "").trim();
   const secretKey = String(body.secret_key || "").trim().toUpperCase();
-  if (!doaId || !secretKey) {
-    throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
+  if (!secretKey) {
+    throw new HttpError(400, "Secret Key wajib diisi.");
   }
 
-  const row = await env.DB.prepare(
-    `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
-     FROM doa WHERE id = ?`
-  )
-    .bind(doaId)
-    .first();
+  const candidateHash = await sha256Hex(secretKey);
+  const row = doaId
+    ? await env.DB.prepare(
+        `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+         FROM doa WHERE id = ?`
+      )
+        .bind(doaId)
+        .first()
+    : await env.DB.prepare(
+        `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+         FROM doa WHERE key_hash = ?`
+      )
+        .bind(candidateHash)
+        .first();
 
   if (!row) {
-    throw new HttpError(404, "Rekod doa tidak ditemui.");
+    throw new HttpError(doaId ? 404 : 403, doaId ? "Rekod doa tidak ditemui." : "Secret Key tidak sah.");
+  }
+  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
+    throw new HttpError(403, "Secret Key tidak sah.");
   }
   if (row.status === "completed") {
     throw new HttpError(403, "Doa ini telah selesai dibaca.");
   }
   if (row.expires_at <= new Date().toISOString()) {
     throw new HttpError(403, "Rekod doa ini telah tamat tempoh.");
-  }
-
-  const candidateHash = await sha256Hex(secretKey);
-  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
-    throw new HttpError(403, "Secret Key tidak sah.");
   }
 
   let senderName = row.sender_name;
@@ -495,7 +501,7 @@ async function handleUnlock(request, env) {
   await env.DB.prepare(
     `UPDATE doa
      SET status = 'authorized', authorized_at = COALESCE(authorized_at, ?)
-     WHERE id = ?`
+     WHERE id = ? AND status = 'pending'`
   )
     .bind(nowIso, row.id)
     .run();

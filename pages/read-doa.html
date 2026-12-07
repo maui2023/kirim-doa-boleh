@@ -37,24 +37,7 @@
 
     <div id="readErrorAlert" class="alert alert-danger small d-none" role="alert"></div>
 
-    <section id="noPendingDoaCard" class="krd-card text-center d-none">
-      <i class="bi bi-inbox fs-1 text-muted"></i>
-      <h2 class="h6 fw-bold mt-2">Tiada Doa Menunggu Buat Masa Ini</h2>
-      <p class="small text-secondary mb-3">Tiada doa berstatus menunggu dalam rekod semasa buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
-      <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
-    </section>
-
-    <section id="pendingDoaCard" class="krd-card sticky-unlock-panel d-none" aria-label="Masukkan Secret Key">
-      <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
-        <div class="d-flex align-items-center flex-wrap gap-1">
-          <span id="pendingDoaRef" class="badge text-bg-dark">Rujukan</span>
-          <span id="pendingDoaCategory" class="badge rounded-pill text-bg-light border">Kategori</span>
-        </div>
-        <span class="small text-muted">
-          <i class="bi bi-clock me-1"></i><span id="pendingDoaTime">-</span>
-        </span>
-      </div>
-
+    <section id="pendingDoaCard" class="krd-card sticky-unlock-panel" aria-label="Masukkan Secret Key">
       <form id="unlockDoaForm" class="d-flex gap-2 align-items-stretch">
         <label for="unlockSecretKey" class="visually-hidden">Secret Key</label>
         <input type="text" class="form-control text-uppercase flex-grow-1" id="unlockSecretKey" placeholder="Secret Key (cth: KRD-8X29-PQ71)" required>
@@ -62,6 +45,13 @@
           <i class="bi bi-unlock me-1"></i> Buka Doa
         </button>
       </form>
+    </section>
+
+    <section id="noPendingDoaCard" class="krd-card text-center d-none">
+      <i class="bi bi-inbox fs-1 text-muted"></i>
+      <h2 class="h6 fw-bold mt-2">Tiada Doa Menunggu Buat Masa Ini</h2>
+      <p class="small text-secondary mb-3">Tiada doa berstatus menunggu dalam rekod semasa buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
+      <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
     </section>
 
     <section id="pendingDoaListSection" class="mb-3 d-none" aria-label="Senarai Doa Dikirim">

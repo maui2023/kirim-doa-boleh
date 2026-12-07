@@ -230,3 +230,59 @@ test("Worker handles CORS preflight and extensionless/root asset paths without r
   assert.equal(await htmlRes.text(), "ASSET:/pages/submit-doa.html");
 });
 
+test("unlockDoaByKey and /api/unlock support key-only lookup and completed status message", async () => {
+  const env = createEnv();
+
+  globalThis.window = {
+    crypto: webcrypto,
+    location: { protocol: "https:", hostname: "kirim-doa-boleh.mauisabily.workers.dev", pathname: "/pages/read-doa.html" }
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input).startsWith("/")
+      ? `https://kirim-doa-boleh.mauisabily.workers.dev${input}`
+      : String(input);
+    return worker.fetch(new Request(url, init), env);
+  };
+
+  const clientDoa = await import("../assets/js/doa.js");
+
+  const first = await clientDoa.submitDoa({
+    senderName: "Ahmad",
+    senderPhone: "012-111 2222",
+    category: "Keluarga",
+    doaContent: "Doa pertama."
+  });
+  const second = await clientDoa.submitDoa({
+    senderName: "Siti",
+    senderPhone: "013-333 4444",
+    category: "Rezeki",
+    doaContent: "Doa kedua untuk dibuka terus dengan key."
+  });
+
+  const feed = await clientDoa.fetchPendingDoaFeed();
+  assert.equal(feed.items.length, 2);
+
+  // Unlock second item directly via key without selecting it first
+  const unlockedSecond = await clientDoa.unlockDoaByKey(feed.items, second.secretKey.toLowerCase());
+  assert.equal(unlockedSecond.id, second.id);
+  assert.equal(unlockedSecond.sender_name, "Siti");
+  assert.equal(unlockedSecond.doa_content, "Doa kedua untuk dibuka terus dengan key.");
+
+  // Complete second doa, then verify key-only unlock reports it as completed
+  await clientDoa.completeDoa(second.id, second.secretKey);
+  const feedAfterComplete = await clientDoa.fetchPendingDoaFeed();
+  assert.equal(feedAfterComplete.items.length, 1);
+  assert.equal(feedAfterComplete.items[0].id, first.id);
+
+  await assert.rejects(
+    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, second.secretKey),
+    /Doa ini telah selesai dibaca\./
+  );
+
+  // Unknown key reports invalid key
+  await assert.rejects(
+    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, "KRD-0000-ZZZZ"),
+    /Secret Key tidak sah\./
+  );
+});
+
