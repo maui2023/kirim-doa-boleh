@@ -219,8 +219,7 @@ function initReadPage() {
   const pendingCard = document.getElementById("pendingDoaCard");
   const refBadge = document.getElementById("pendingDoaRef");
   const catBadge = document.getElementById("pendingDoaCategory");
-  const phoneEl = document.getElementById("pendingDoaPhone");
-  const whatsappBtn = document.getElementById("requestWhatsappBtn");
+  const timeBadge = document.getElementById("pendingDoaTime");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
   const unlockedCard = document.getElementById("unlockedDoaCard");
@@ -245,7 +244,7 @@ function initReadPage() {
     });
   }
 
-  function selectPendingDoa(pending, { scrollToUnlock = false } = {}) {
+  function selectPendingDoa(pending, { focusInput = false } = {}) {
     if (!pending) {
       return;
     }
@@ -259,16 +258,14 @@ function initReadPage() {
     pendingCard.classList.remove("d-none");
     refBadge.textContent = `Rujukan: ${pending.id.slice(0, 8).toUpperCase()}`;
     catBadge.textContent = pending.category;
-    if (phoneEl) {
-      phoneEl.textContent = pending.sender_phone_display || "-";
+    if (timeBadge) {
+      timeBadge.textContent = formatDoaTimestamp(pending.created_at) || "-";
     }
-    whatsappBtn.href = pending.whatsapp_url;
 
     highlightActiveQueueItem();
 
-    if (scrollToUnlock) {
-      pendingCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      secretKeyInput?.focus();
+    if (focusInput) {
+      secretKeyInput?.focus({ preventScroll: true });
     }
   }
 
@@ -292,31 +289,24 @@ function initReadPage() {
     topRow.append(refEl, catEl);
 
     const metaRow = document.createElement("div");
-    metaRow.className = "d-flex justify-content-between align-items-center flex-wrap gap-1 small text-secondary mb-2";
+    metaRow.className = "d-flex align-items-center small text-muted mb-2";
 
-    const phoneWrap = document.createElement("span");
-    const phoneIcon = document.createElement("i");
-    phoneIcon.className = "bi bi-telephone me-1";
-    phoneWrap.appendChild(phoneIcon);
-    const phoneText = document.createElement("strong");
-    phoneText.textContent = item.sender_phone_display || "-";
-    phoneWrap.append("No. Pengirim: ", phoneText);
-
+    const timeIcon = document.createElement("i");
+    timeIcon.className = "bi bi-clock me-1";
     const timeEl = document.createElement("span");
-    timeEl.className = "text-muted";
-    timeEl.textContent = formatDoaTimestamp(item.created_at);
+    timeEl.textContent = formatDoaTimestamp(item.created_at) || "-";
 
-    metaRow.append(phoneWrap, timeEl);
+    metaRow.append(timeIcon, timeEl);
 
     const actionsRow = document.createElement("div");
-    actionsRow.className = "d-flex flex-wrap gap-2";
+    actionsRow.className = "d-flex";
 
     const waLink = document.createElement("a");
     waLink.href = item.whatsapp_url;
     waLink.target = "_blank";
     waLink.rel = "noopener noreferrer";
     waLink.className =
-      "btn btn-sm btn-krd-secondary btn-doa-action flex-fill d-flex align-items-center justify-content-center gap-1";
+      "btn btn-sm btn-krd-secondary btn-doa-action w-100 d-flex align-items-center justify-content-center gap-1";
     const waIcon = document.createElement("i");
     waIcon.className = "bi bi-whatsapp";
     const waLabel = document.createElement("span");
@@ -327,21 +317,7 @@ function initReadPage() {
       selectPendingDoa(item);
     });
 
-    const keyBtn = document.createElement("button");
-    keyBtn.type = "button";
-    keyBtn.className =
-      "btn btn-sm btn-krd-outline btn-doa-action d-flex align-items-center justify-content-center gap-1 px-3";
-    const keyIcon = document.createElement("i");
-    keyIcon.className = "bi bi-key";
-    const keyLabel = document.createElement("span");
-    keyLabel.textContent = "Masukkan Key";
-    keyBtn.append(keyIcon, keyLabel);
-    keyBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      selectPendingDoa(item, { scrollToUnlock: true });
-    });
-
-    actionsRow.append(waLink, keyBtn);
+    actionsRow.append(waLink);
     card.append(topRow, metaRow, actionsRow);
 
     card.addEventListener("click", () => selectPendingDoa(item));

@@ -44,39 +44,21 @@
       <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
     </section>
 
-    <section id="pendingDoaListSection" class="mb-3 d-none" aria-label="Senarai Doa Dikirim">
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 class="h6 fw-bold mb-0">Senarai Doa Dikirim (Pilih untuk Mohon Key)</h2>
-        <span class="small text-muted">Klik WhatsApp untuk minta key</span>
+    <section id="pendingDoaCard" class="krd-card sticky-unlock-panel d-none" aria-label="Masukkan Secret Key">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
+        <div class="d-flex align-items-center flex-wrap gap-1">
+          <span id="pendingDoaRef" class="badge text-bg-dark">Rujukan</span>
+          <span id="pendingDoaCategory" class="badge rounded-pill text-bg-light border">Kategori</span>
+        </div>
+        <span class="small text-muted">
+          <i class="bi bi-clock me-1"></i><span id="pendingDoaTime">-</span>
+        </span>
       </div>
-      <div id="pendingDoaList" class="d-grid gap-2"></div>
-    </section>
 
-    <section id="pendingDoaCard" class="krd-card d-none">
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <span id="pendingDoaRef" class="badge text-bg-dark">Rujukan</span>
-        <span id="pendingDoaCategory" class="badge rounded-pill text-bg-light border">Kategori</span>
-      </div>
-      <p class="small text-secondary mb-2">
-        <i class="bi bi-telephone me-1"></i>No. Pengirim: <strong id="pendingDoaPhone">-</strong>
-      </p>
-      <h2 class="h6 fw-bold mb-2">Langkah 1: Mohon Keizinan Pengirim</h2>
-      <p class="small text-secondary mb-3">
-        Identiti dan kandungan doa dilindungi secara peribadi sehingga anda mendapat keizinan dan <strong>Secret Key</strong> daripada pengirim melalui WhatsApp.
-      </p>
-
-      <a id="requestWhatsappBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-krd-secondary w-100 mb-3 d-flex align-items-center justify-content-center gap-2">
-        <i class="bi bi-whatsapp"></i>
-        <span>Mohon Secret Key via WhatsApp</span>
-      </a>
-
-      <hr class="my-3">
-
-      <h2 class="h6 fw-bold mb-2">Langkah 2: Masukkan Secret Key</h2>
-      <form id="unlockDoaForm" class="d-grid gap-2">
+      <form id="unlockDoaForm" class="d-flex gap-2 align-items-stretch">
         <label for="unlockSecretKey" class="visually-hidden">Secret Key</label>
-        <input type="text" class="form-control text-uppercase" id="unlockSecretKey" placeholder="Contoh: KRD-8X29-PQ71" required>
-        <button type="submit" class="btn btn-krd-primary">
+        <input type="text" class="form-control text-uppercase flex-grow-1" id="unlockSecretKey" placeholder="Secret Key (cth: KRD-8X29-PQ71)" required>
+        <button type="submit" class="btn btn-krd-primary px-3 text-nowrap">
           <i class="bi bi-unlock me-1"></i> Buka Doa
         </button>
       </form>
@@ -92,6 +74,14 @@
       <button id="markCompletedBtn" type="button" class="btn btn-krd-primary w-100">
         <i class="bi bi-check2-circle me-1"></i> Tandakan Selesai Dibaca
       </button>
+    </section>
+
+    <section id="pendingDoaListSection" class="mb-3 d-none" aria-label="Senarai Doa Dikirim">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0">Senarai Doa Dikirim (Pilih untuk Mohon Key)</h2>
+        <span class="small text-muted">Klik WhatsApp untuk minta key</span>
+      </div>
+      <div id="pendingDoaList" class="d-grid gap-2"></div>
     </section>
   </main>
 

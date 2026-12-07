@@ -216,3 +216,17 @@ body {
   font-size: 0.85rem;
   border-radius: 10px;
 }
+
+.sticky-unlock-panel {
+  position: sticky;
+  top: 0.75rem;
+  z-index: 1020;
+  background-color: var(--krd-surface);
+  border-color: var(--krd-primary);
+  box-shadow: 0 8px 24px rgba(23, 60, 50, 0.12);
+  padding: 0.9rem 1rem;
+}
+
+#unlockedDoaCard {
+  scroll-margin-top: 8.5rem;
+}
