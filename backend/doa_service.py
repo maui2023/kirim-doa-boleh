@@ -36,6 +36,8 @@ DEFAULT_RETENTION_DAYS = 90
 DEFAULT_FEED_PATH = Path("data/pending-doa.json")
 DEFAULT_FEED_LIMIT = 5
 VALID_STATUSES = ("pending", "authorized", "completed")
+VALID_PRAYER_LOCATIONS = ("Makkah", "Madinah")
+VALID_VISIBILITIES = ("private", "public")
 
 # Malaysian mobile number: 01x-xxxxxxx(x) or +601x... or 601x...
 _MY_PHONE_RE = re.compile(r"^601[0-9]{8,9}$")
@@ -72,6 +74,26 @@ def validate_malaysian_phone(phone: str) -> str:
             "Nombor WhatsApp tidak sah. Sila masukkan nombor telefon bimbit Malaysia yang sah (contoh: 0123456789)."
         )
     return cleaned
+
+
+def normalize_prayer_location(prayer_location: str | None) -> str:
+    """Validate and normalize prayer_location to 'Makkah' or 'Madinah'."""
+    cleaned = (prayer_location or "Makkah").strip().lower()
+    if not cleaned or cleaned == "makkah":
+        return "Makkah"
+    if cleaned == "madinah":
+        return "Madinah"
+    raise ValidationError("Lokasi bacaan doa tidak sah. Pilih Makkah atau Madinah.")
+
+
+def normalize_visibility(visibility: str | None) -> str:
+    """Validate and normalize visibility to 'private' or 'public'."""
+    cleaned = (visibility or "private").strip().lower()
+    if not cleaned or cleaned == "private":
+        return "private"
+    if cleaned in ("public", "terbuka"):
+        return "public"
+    raise ValidationError("Mod privasi tidak sah. Pilih private atau public.")
 
 
 def validate_doa_submission(
@@ -115,11 +137,15 @@ def submit_doa(
     doa_id: str | None = None,
     key_hash: str | None = None,
     payload_encrypted: str | None = None,
+    prayer_location: str = "Makkah",
+    visibility: str = "private",
 ) -> dict[str, str]:
     """Insert a new pending doa and return its ID and Secret Key (or precomputed hash status)."""
     name, phone, content, cat = validate_doa_submission(
         sender_name, sender_phone, doa_content, category
     )
+    resolved_location = normalize_prayer_location(prayer_location)
+    resolved_visibility = normalize_visibility(visibility)
     if doa_id:
         try:
             resolved_id = str(uuid.UUID(doa_id.strip()))
@@ -155,15 +181,17 @@ def submit_doa(
     conn.execute(
         """
         INSERT INTO doa (
-            id, sender_name, sender_phone_encrypted, category, doa_content,
-            key_hash, payload_encrypted, status, created_at, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+            id, sender_name, sender_phone_encrypted, category, prayer_location, visibility,
+            doa_content, key_hash, payload_encrypted, status, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
         """,
         (
             resolved_id,
             name,
             phone_encrypted,
             cat,
+            resolved_location,
+            resolved_visibility,
             content,
             resolved_key_hash,
             resolved_payload_encrypted,
@@ -184,6 +212,8 @@ def submit_doa(
     result = {
         "id": resolved_id,
         "status": "pending",
+        "prayer_location": resolved_location,
+        "visibility": resolved_visibility,
         "created_at": now_iso,
     }
     if returned_secret_key:
@@ -200,10 +230,15 @@ def format_phone_display(phone: str) -> str:
     return f"+{digits}" if digits else "-"
 
 
-def build_whatsapp_request_url(phone: str, doa_id: str) -> str:
+def build_whatsapp_request_url(
+    phone: str,
+    doa_id: str,
+    prayer_location: str = "Makkah",
+) -> str:
     """Build a WhatsApp click-to-chat URL with prefilled authorization request."""
+    place = "Masjid Nabawi" if prayer_location == "Madinah" else "Masjidil Haram"
     message = (
-        "Assalamualaikum. Saya berada di Masjidil Haram dan ingin memohon keizinan "
+        f"Assalamualaikum. Saya berada di {place} dan ingin memohon keizinan "
         f"untuk membacakan doa kiriman anda (Rujukan: {doa_id[:8].upper()}). "
         "Sila balas dengan Secret Key anda jika bersetuju. Terima kasih."
     )
@@ -214,25 +249,38 @@ def list_pending_doa_feed(
     conn: sqlite3.Connection,
     key: bytes,
     limit: int = DEFAULT_FEED_LIMIT,
+    prayer_location: str | None = None,
 ) -> dict[str, Any]:
     """Build sanitized public queue feed (up to limit pending records) from encrypted DB."""
     now = _utc_now()
     now_iso = _iso(now)
+    resolved_location = (
+        normalize_prayer_location(prayer_location)
+        if prayer_location is not None and str(prayer_location).strip()
+        else None
+    )
+    where_sql = "status = 'pending' AND expires_at > ?"
+    params: list[Any] = [now_iso]
+    if resolved_location is not None:
+        where_sql += " AND prayer_location = ?"
+        params.append(resolved_location)
+
     total_pending = int(
         conn.execute(
-            "SELECT COUNT(*) FROM doa WHERE status = 'pending' AND expires_at > ?",
-            (now_iso,),
+            f"SELECT COUNT(*) FROM doa WHERE {where_sql}",
+            tuple(params),
         ).fetchone()[0]
     )
     rows = conn.execute(
-        """
-        SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
+        f"""
+        SELECT id, sender_phone_encrypted, category, prayer_location, visibility,
+               payload_encrypted, status, created_at
         FROM doa
-        WHERE status = 'pending' AND expires_at > ?
+        WHERE {where_sql}
         ORDER BY created_at ASC
         LIMIT ?
         """,
-        (now_iso, max(1, limit)),
+        (*params, max(1, limit)),
     ).fetchall()
 
     items: list[dict[str, Any]] = []
@@ -240,20 +288,24 @@ def list_pending_doa_feed(
         phone = decrypt_text(
             row["sender_phone_encrypted"], key, aad=row["id"].encode("utf-8")
         )
+        row_location = row["prayer_location"] or "Makkah"
         items.append(
             {
                 "id": row["id"],
                 "category": row["category"],
+                "prayer_location": row_location,
+                "visibility": row["visibility"] or "private",
                 "status": row["status"],
                 "created_at": row["created_at"],
                 "sender_phone_display": format_phone_display(phone),
-                "whatsapp_url": build_whatsapp_request_url(phone, row["id"]),
+                "whatsapp_url": build_whatsapp_request_url(phone, row["id"], row_location),
                 "payload_encrypted": row["payload_encrypted"],
             }
         )
 
     return {
         "generated_at": _iso(now),
+        "prayer_location": resolved_location,
         "total_pending": total_pending,
         "limit": max(1, limit),
         "items": items,
@@ -282,25 +334,39 @@ def request_pending_doa(
     conn: sqlite3.Connection,
     key: bytes,
     include_whatsapp_url: bool = True,
+    prayer_location: str | None = None,
 ) -> dict[str, Any] | None:
     """Select one eligible pending non-expired doa without exposing sender identity or content."""
     now_iso = _iso(_utc_now())
+    resolved_location = (
+        normalize_prayer_location(prayer_location)
+        if prayer_location is not None and str(prayer_location).strip()
+        else None
+    )
+    where_sql = "status = 'pending' AND expires_at > ?"
+    params: list[Any] = [now_iso]
+    if resolved_location is not None:
+        where_sql += " AND prayer_location = ?"
+        params.append(resolved_location)
+
     row = conn.execute(
-        """
-        SELECT id, sender_phone_encrypted, category, status, created_at
+        f"""
+        SELECT id, sender_phone_encrypted, category, prayer_location, status, created_at
         FROM doa
-        WHERE status = 'pending' AND expires_at > ?
+        WHERE {where_sql}
         ORDER BY created_at ASC
         LIMIT 1
         """,
-        (now_iso,),
+        tuple(params),
     ).fetchone()
     if row is None:
         return None
 
+    row_location = row["prayer_location"] or "Makkah"
     result: dict[str, Any] = {
         "id": row["id"],
         "category": row["category"],
+        "prayer_location": row_location,
         "status": row["status"],
         "created_at": row["created_at"],
     }
@@ -308,7 +374,7 @@ def request_pending_doa(
         phone = decrypt_text(
             row["sender_phone_encrypted"], key, aad=row["id"].encode("utf-8")
         )
-        result["whatsapp_url"] = build_whatsapp_request_url(phone, row["id"])
+        result["whatsapp_url"] = build_whatsapp_request_url(phone, row["id"], row_location)
     return result
 
 
@@ -320,7 +386,8 @@ def unlock_doa(
     """Verify Secret Key hash, mark doa as authorized, and return prayer content."""
     row = conn.execute(
         """
-        SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+        SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted,
+               key_hash, status, expires_at
         FROM doa
         WHERE id = ?
         """,
@@ -355,6 +422,7 @@ def unlock_doa(
         "id": row["id"],
         "sender_name": sender_name,
         "category": row["category"],
+        "prayer_location": row["prayer_location"] or "Makkah",
         "doa_content": doa_content,
         "status": "authorized",
         "authorized_at": now_iso,
@@ -504,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
     p_submit.add_argument("--phone", required=True)
     p_submit.add_argument("--content", required=True)
     p_submit.add_argument("--category", default="Umum")
+    p_submit.add_argument("--location", default="Makkah")
+    p_submit.add_argument("--visibility", default="private")
     p_submit.add_argument("--id", dest="doa_id", default=None)
     p_submit.add_argument("--key-hash", default=None)
     p_submit.add_argument("--payload-encrypted", default=None)
@@ -584,6 +654,8 @@ def main(argv: list[str] | None = None) -> int:
                 doa_id=args.doa_id or None,
                 key_hash=args.key_hash or None,
                 payload_encrypted=args.payload_encrypted or None,
+                prayer_location=args.location,
+                visibility=args.visibility,
             )
             _maybe_export_feed(conn, key)
         _write_json_output(res, args.output_file)

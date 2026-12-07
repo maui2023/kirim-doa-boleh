@@ -189,6 +189,14 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
     }
     if cols and "payload_encrypted" not in cols:
         conn.execute("ALTER TABLE doa ADD COLUMN payload_encrypted TEXT")
+    if cols and "prayer_location" not in cols:
+        conn.execute("ALTER TABLE doa ADD COLUMN prayer_location TEXT NOT NULL DEFAULT 'Makkah'")
+    if cols and "visibility" not in cols:
+        conn.execute("ALTER TABLE doa ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'")
+    if cols:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_doa_status_location_created ON doa (status, prayer_location, created_at)"
+        )
 
     conn.execute(
         """

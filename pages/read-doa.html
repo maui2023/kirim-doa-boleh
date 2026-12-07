@@ -37,7 +37,31 @@
 
     <div id="readErrorAlert" class="alert alert-danger small d-none" role="alert"></div>
 
-    <section id="pendingDoaCard" class="krd-card sticky-unlock-panel" aria-label="Masukkan Secret Key">
+    <section id="locationGateCard" class="krd-card text-center border-warning d-none" aria-label="Pengesahan Lokasi Tanah Suci">
+      <i class="bi bi-geo-alt-fill fs-1 text-warning"></i>
+      <h2 class="h6 fw-bold mt-2">Pengesahan Lokasi Tanah Suci Diperlukan</h2>
+      <p id="locationGateMessage" class="small text-secondary mb-3">
+        Senarai doa hanya dibuka kepada pembaca yang berada di Tanah Suci (Makkah atau Madinah). Sila aktifkan <strong>GPS</strong> dan <strong>sambungan Data/Wi-Fi</strong> anda untuk pengesahan lokasi.
+      </p>
+      <button id="retryLocationBtn" type="button" class="btn btn-krd-primary px-4">
+        <i class="bi bi-crosshair me-1"></i> Sahkan Lokasi GPS
+      </button>
+    </section>
+
+    <section id="zoneFilterBar" class="krd-card py-2 px-3 d-none" aria-label="Pilihan Zon Bacaan">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-geo-alt-fill text-success"></i>
+          <span id="zoneStatusBadge" class="small fw-semibold text-secondary">Zon Bacaan:</span>
+        </div>
+        <select id="readerZoneSelect" class="form-select form-select-sm w-auto" aria-label="Pilih Zon Tanah Suci">
+          <option value="Makkah">Makkah (Masjidil Haram)</option>
+          <option value="Madinah">Madinah (Masjid Nabawi)</option>
+        </select>
+      </div>
+    </section>
+
+    <section id="pendingDoaCard" class="krd-card sticky-unlock-panel d-none" aria-label="Masukkan Secret Key">
       <form id="unlockDoaForm" class="d-flex gap-2 align-items-stretch">
         <label for="unlockSecretKey" class="visually-hidden">Secret Key</label>
         <input type="text" class="form-control text-uppercase flex-grow-1" id="unlockSecretKey" placeholder="Secret Key (cth: KRD-8X29-PQ71)" required>
@@ -56,8 +80,7 @@
 
     <section id="pendingDoaListSection" class="mb-3 d-none" aria-label="Senarai Doa Dikirim">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 class="h6 fw-bold mb-0">Senarai Doa Dikirim (Pilih untuk Mohon Key)</h2>
-        <span class="small text-muted">Klik WhatsApp untuk minta key</span>
+        <h2 class="h6 fw-bold mb-0">Senarai Doa Dikirim</h2>
       </div>
       <div id="pendingDoaList" class="d-grid gap-2"></div>
     </section>

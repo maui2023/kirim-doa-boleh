@@ -9,7 +9,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from backend.database import DEFAULT_ENC_DB_PATH, encrypted_db_session, initialize_database
 from backend.doa_service import (
@@ -74,13 +74,17 @@ class KirimDoaRequestHandler(SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/pending":
             try:
+                query = parse_qs(parsed.query)
+                location = query.get("location", [None])[0]
                 key = load_key()
                 with _DB_LOCK:
                     if not self.enc_db_path.exists():
                         initialize_database(enc_path=self.enc_db_path)
                     with encrypted_db_session(enc_path=self.enc_db_path, read_only=True) as conn:
-                        feed = list_pending_doa_feed(conn, key, limit=5)
+                        feed = list_pending_doa_feed(conn, key, limit=5, prayer_location=location)
                 self._send_json(HTTPStatus.OK, feed)
+            except ValidationError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except EncryptionError as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
             return
@@ -112,6 +116,8 @@ class KirimDoaRequestHandler(SimpleHTTPRequestHandler):
                             doa_id=body.get("id") or None,
                             key_hash=body.get("key_hash") or None,
                             payload_encrypted=body.get("payload_encrypted") or None,
+                            prayer_location=str(body.get("prayer_location", "Makkah")),
+                            visibility=str(body.get("visibility", "private")),
                         )
                     elif parsed.path == "/api/unlock":
                         result = unlock_doa(

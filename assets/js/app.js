@@ -72,6 +72,16 @@ function initSubmitPage() {
   const syncStatusEl = document.getElementById("submitSyncStatus");
   const secretKeyDisplay = document.getElementById("generatedSecretKey");
   const copyKeyBtn = document.getElementById("copySecretKeyBtn");
+  const privateKeyNotice = document.getElementById("privateKeyNotice");
+  const shareCountdownText = document.getElementById("shareCountdownText");
+  const socialSharePanel = document.getElementById("socialSharePanel");
+  const socialShareHint = document.getElementById("socialShareHint");
+  const shareWhatsappBtn = document.getElementById("shareWhatsappBtn");
+  const shareFacebookBtn = document.getElementById("shareFacebookBtn");
+  const shareXBtn = document.getElementById("shareXBtn");
+  const shareTelegramBtn = document.getElementById("shareTelegramBtn");
+  const copyShareTextBtn = document.getElementById("copyShareTextBtn");
+  const shareNativeBtn = document.getElementById("shareNativeBtn");
   const statusBannerEl = document.getElementById("connectionStatusBanner");
   const statusTextEl = document.getElementById("connectionStatusText");
 
@@ -150,7 +160,62 @@ function initSubmitPage() {
   });
 
   let pendingPayload = null;
+  let lastSubmissionShareInfo = null;
+  let shareCountdownTimer = null;
   const confirmModal = confirmModalEl ? new window.bootstrap.Modal(confirmModalEl) : null;
+
+  function buildShareText({ secretKey, prayerLocation, visibility }) {
+    const origin =
+      window.location.origin && window.location.origin !== "null"
+        ? window.location.origin
+        : "https://kirim-doa-boleh.mauisabily.workers.dev";
+    const appUrl = `${origin}/`;
+    const placeLabel =
+      prayerLocation === "Madinah" ? "Madinah (Masjid Nabawi)" : "Makkah (Masjidil Haram)";
+
+    if (visibility === "public") {
+      return {
+        appUrl,
+        text:
+          `Assalamualaikum, saya baru sahaja menitipkan doa untuk dibacakan di ${placeLabel} melalui Kirim Doa Boleh.\n\n` +
+          `Secret Key: ${secretKey}\n\n` +
+          `Jika anda berada di Tanah Suci dan sudi membacakannya, sila buka di sini:\n${appUrl}`
+      };
+    }
+
+    return {
+      appUrl,
+      text:
+        "Assalamualaikum, saya baru sahaja menitipkan doa melalui Kirim Doa Boleh.\n\n" +
+        "Jika anda atau kenalan berada di Tanah Suci (Makkah / Madinah), jom bantu bacakan doa kiriman sahabat di sini:\n" +
+        appUrl
+    };
+  }
+
+  function configureSocialSharePanel(shareInfo) {
+    const { appUrl, text } = buildShareText(shareInfo);
+    if (shareWhatsappBtn) {
+      shareWhatsappBtn.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    }
+    if (shareFacebookBtn) {
+      shareFacebookBtn.href = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(appUrl)}&quote=${encodeURIComponent(text)}`;
+    }
+    if (shareXBtn) {
+      shareXBtn.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
+    }
+    if (shareTelegramBtn) {
+      shareTelegramBtn.href = `https://t.me/share/url?url=${encodeURIComponent(appUrl)}&text=${encodeURIComponent(text)}`;
+    }
+    if (shareNativeBtn) {
+      shareNativeBtn.classList.toggle("d-none", typeof navigator.share !== "function");
+    }
+    if (socialShareHint) {
+      socialShareHint.textContent =
+        shareInfo.visibility === "public"
+          ? "Mod Terbuka: Secret Key disertakan dalam teks pos supaya pembaca di Tanah Suci boleh terus membacakan doa anda."
+          : "Mod Private: Pos hanya mengandungi pautan dan ayat promosi Kirim Doa Boleh (tanpa Secret Key).";
+    }
+  }
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -186,15 +251,23 @@ function initSubmitPage() {
       return;
     }
 
+    const selectedLocation =
+      document.querySelector('input[name="prayerLocation"]:checked')?.value || "Makkah";
+    const selectedVisibility =
+      document.querySelector('input[name="doaVisibility"]:checked')?.value || "private";
+
     pendingPayload = {
       senderName: trimmedName,
       senderPhone: phoneInput.value.trim(),
       category: categorySelect.value,
+      prayerLocation: selectedLocation,
+      visibility: selectedVisibility,
       doaContent: contentInput.value.trim()
     };
 
     if (summaryEl) {
-      summaryEl.textContent = `Kategori: ${pendingPayload.category} • Panjang doa: ${pendingPayload.doaContent.length} aksara`;
+      const modLabel = selectedVisibility === "public" ? "Terbuka" : "Private";
+      summaryEl.textContent = `Lokasi: ${selectedLocation} • Mod: ${modLabel} • Kategori: ${pendingPayload.category} • Panjang doa: ${pendingPayload.doaContent.length} aksara`;
     }
     if (confirmModal) {
       confirmModal.show();
@@ -214,9 +287,33 @@ function initSubmitPage() {
       form.reset();
       updateCharCount();
       secretKeyDisplay.textContent = result.secretKey;
+
+      if (shareCountdownTimer) {
+        clearInterval(shareCountdownTimer);
+        shareCountdownTimer = null;
+      }
+      lastSubmissionShareInfo = {
+        secretKey: result.secretKey,
+        prayerLocation: result.prayerLocation || pendingPayload.prayerLocation || "Makkah",
+        visibility: result.visibility || pendingPayload.visibility || "private"
+      };
+      configureSocialSharePanel(lastSubmissionShareInfo);
+
+      if (lastSubmissionShareInfo.visibility === "public") {
+        privateKeyNotice?.classList.add("d-none");
+        shareCountdownText?.classList.add("d-none");
+        socialSharePanel?.classList.remove("d-none");
+      } else {
+        privateKeyNotice?.classList.remove("d-none");
+        shareCountdownText?.classList.add("d-none");
+        socialSharePanel?.classList.add("d-none");
+      }
+
       if (syncStatusEl) {
         syncStatusEl.textContent =
-          "Doa anda telah disimpan dan kini boleh dilihat oleh pembaca di halaman Baca Doa. Simpan Secret Key ini dan berikan hanya kepada pembaca sah.";
+          lastSubmissionShareInfo.visibility === "public"
+            ? `Doa anda untuk bacaan di ${lastSubmissionShareInfo.prayerLocation} telah disimpan. Anda boleh terus kongsi ke media sosial di bawah.`
+            : `Doa anda untuk bacaan di ${lastSubmissionShareInfo.prayerLocation} telah disimpan. Sila salin dan simpan Secret Key ini sebelum berkongsi.`;
       }
       resultCard.classList.remove("d-none");
       resultCard.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -238,10 +335,141 @@ function initSubmitPage() {
     }
     try {
       await navigator.clipboard.writeText(keyText);
-      showToast("Secret Key berjaya disalin.", "success");
+      showToast("Secret Key berjaya disalin. Wajib simpan kunci ini!", "success");
     } catch {
-      showToast("Sila salin Secret Key secara manual.", "warning");
+      showToast("Sila salin Secret Key secara manual dan simpan dengan selamat.", "warning");
     }
+
+    if (
+      lastSubmissionShareInfo?.visibility === "private" &&
+      socialSharePanel?.classList.contains("d-none") &&
+      !shareCountdownTimer
+    ) {
+      let remaining = 5;
+      if (shareCountdownText) {
+        shareCountdownText.classList.remove("d-none");
+        shareCountdownText.textContent = `Kunci disalin! Pilihan post ke media sosial akan dibuka dalam ${remaining} saat...`;
+      }
+      shareCountdownTimer = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearInterval(shareCountdownTimer);
+          shareCountdownTimer = null;
+          shareCountdownText?.classList.add("d-none");
+          socialSharePanel?.classList.remove("d-none");
+        } else if (shareCountdownText) {
+          shareCountdownText.textContent = `Kunci disalin! Pilihan post ke media sosial akan dibuka dalam ${remaining} saat...`;
+        }
+      }, 1000);
+    }
+  });
+
+  copyShareTextBtn?.addEventListener("click", async () => {
+    if (!lastSubmissionShareInfo) {
+      return;
+    }
+    const { text } = buildShareText(lastSubmissionShareInfo);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Teks pos media sosial berjaya disalin.", "success");
+    } catch {
+      showToast("Gagal menyalin teks pos secara automatik.", "warning");
+    }
+  });
+
+  shareNativeBtn?.addEventListener("click", async () => {
+    if (!lastSubmissionShareInfo || typeof navigator.share !== "function") {
+      return;
+    }
+    const { appUrl, text } = buildShareText(lastSubmissionShareInfo);
+    try {
+      await navigator.share({
+        title: "Kirim Doa Boleh",
+        text,
+        url: appUrl
+      });
+    } catch {
+      // User cancelled native share sheet.
+    }
+  });
+}
+
+const HOLY_ZONES = {
+  Makkah: { lat: 21.4225, lng: 39.8262 },
+  Madinah: { lat: 24.4672, lng: 39.6112 }
+};
+const GEOFENCE_RADIUS_KM = 100;
+
+function haversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function matchHolyZone(lat, lng) {
+  let best = null;
+  for (const [zone, coords] of Object.entries(HOLY_ZONES)) {
+    const distanceKm = haversineDistanceKm(lat, lng, coords.lat, coords.lng);
+    if (distanceKm <= GEOFENCE_RADIUS_KM && (!best || distanceKm < best.distanceKm)) {
+      best = { zone, distanceKm };
+    }
+  }
+  return best;
+}
+
+function getReaderGpsStatus() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return Promise.resolve({
+      ok: false,
+      reason: "offline",
+      coords: null,
+      message: "Tiada sambungan internet. Sila aktifkan Data atau Wi-Fi untuk pengesahan lokasi Tanah Suci."
+    });
+  }
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+    return Promise.resolve({
+      ok: false,
+      reason: "unsupported",
+      coords: null,
+      message: "Pelayar tidak menyokong GPS. Menggunakan pengesahan rangkaian data jika berada di Arab Saudi."
+    });
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const matched = matchHolyZone(lat, lng);
+        if (matched) {
+          resolve({
+            ok: true,
+            reason: "gps",
+            coords: { lat, lng },
+            detectedZone: matched.zone
+          });
+        } else {
+          resolve({
+            ok: false,
+            reason: "outside",
+            coords: { lat, lng },
+            message: "Lokasi GPS anda dikesan di luar radius 100 km Tanah Suci (Makkah / Madinah)."
+          });
+        }
+      },
+      () => {
+        resolve({
+          ok: false,
+          reason: "gps_unavailable",
+          coords: null,
+          message: "Isyarat GPS tidak dapat diakses atau ditolak. Sila aktifkan GPS dan sambungan Data/Wi-Fi untuk mengesahkan keberadaan di Tanah Suci."
+        });
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
   });
 }
 
@@ -254,6 +482,12 @@ function initReadPage() {
   const countLabel = document.getElementById("pendingCountLabel");
   const feedMetaLabel = document.getElementById("feedMetaLabel");
   const errorAlert = document.getElementById("readErrorAlert");
+  const locationGateCard = document.getElementById("locationGateCard");
+  const locationGateMessage = document.getElementById("locationGateMessage");
+  const retryLocationBtn = document.getElementById("retryLocationBtn");
+  const zoneFilterBar = document.getElementById("zoneFilterBar");
+  const zoneStatusBadge = document.getElementById("zoneStatusBadge");
+  const readerZoneSelect = document.getElementById("readerZoneSelect");
   const refreshBtn = document.getElementById("refreshPendingBtn");
   const emptyState = document.getElementById("noPendingDoaCard");
   const pendingListSection = document.getElementById("pendingDoaListSection");
@@ -278,6 +512,8 @@ function initReadPage() {
   let pendingItems = [];
   let activeDoaId = null;
   let activeSecretKey = null;
+  let activeCoords = null;
+  let selectedZoneOverride = "";
 
   function highlightActiveQueueItem() {
     if (!pendingListEl) {
@@ -388,17 +624,71 @@ function initReadPage() {
     });
   }
 
+  function showLocationGate(message) {
+    pendingItems = [];
+    activeDoaId = null;
+    pendingListSection?.classList.add("d-none");
+    pendingCard?.classList.add("d-none");
+    emptyState?.classList.add("d-none");
+    zoneFilterBar?.classList.add("d-none");
+    locationGateCard?.classList.remove("d-none");
+    if (locationGateMessage && message) {
+      locationGateMessage.textContent = message;
+    }
+    if (countLabel) {
+      countLabel.textContent = "Pengesahan lokasi Tanah Suci diperlukan";
+    }
+    if (feedMetaLabel) {
+      feedMetaLabel.textContent = "";
+    }
+  }
+
   async function loadPending() {
     getUnlockedModal()?.hide();
     errorAlert?.classList.add("d-none");
+    locationGateCard?.classList.add("d-none");
     activeSecretKey = null;
     if (countLabel) {
-      countLabel.textContent = "Memuatkan senarai doa...";
+      countLabel.textContent = "Mengesahkan lokasi Tanah Suci...";
     }
 
+    const gps = await getReaderGpsStatus();
+    if (gps.reason === "offline") {
+      activeCoords = null;
+      showLocationGate(gps.message);
+      return;
+    }
+
+    activeCoords = gps.coords || null;
+    const requestedZone = selectedZoneOverride || (gps.ok ? gps.detectedZone : "");
+
     try {
-      const feed = await fetchPendingDoaFeed();
+      const feed = await fetchPendingDoaFeed({
+        location: requestedZone,
+        lat: activeCoords?.lat ?? null,
+        lng: activeCoords?.lng ?? null
+      });
       pendingItems = feed.items;
+
+      const verificationMode = feed.location_verification?.mode || "gps";
+      const resolvedZone = feed.prayer_location || requestedZone || "Makkah";
+
+      if (zoneFilterBar) {
+        zoneFilterBar.classList.remove("d-none");
+      }
+      if (readerZoneSelect) {
+        readerZoneSelect.disabled = false;
+        readerZoneSelect.value = resolvedZone;
+      }
+      if (zoneStatusBadge) {
+        if (verificationMode === "gps") {
+          zoneStatusBadge.textContent = `GPS Disahkan (${resolvedZone})`;
+        } else if (verificationMode === "geoip_sa") {
+          zoneStatusBadge.textContent = "Geo-IP Arab Saudi (Pilih Zon)";
+        } else {
+          zoneStatusBadge.textContent = "Zon Bacaan:";
+        }
+      }
 
       if (feedMetaLabel) {
         feedMetaLabel.textContent = feed.generated_at
@@ -409,7 +699,7 @@ function initReadPage() {
       if (pendingItems.length === 0) {
         activeDoaId = null;
         if (countLabel) {
-          countLabel.textContent = "Tiada doa menunggu";
+          countLabel.textContent = `Tiada doa menunggu untuk zon ${resolvedZone}`;
         }
         pendingListSection?.classList.add("d-none");
         pendingCard?.classList.remove("d-none");
@@ -418,7 +708,7 @@ function initReadPage() {
       }
 
       if (countLabel) {
-        countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} doa menunggu`;
+        countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} doa menunggu (${resolvedZone})`;
       }
       emptyState.classList.add("d-none");
       pendingCard?.classList.remove("d-none");
@@ -430,10 +720,19 @@ function initReadPage() {
       }
       highlightActiveQueueItem();
     } catch (err) {
+      if (err.status === 403) {
+        showLocationGate(
+          gps.message ||
+            err.message ||
+            "Akses terhad kepada pembaca di Tanah Suci (Makkah / Madinah) sahaja."
+        );
+        return;
+      }
       pendingItems = [];
       activeDoaId = null;
       pendingListSection?.classList.add("d-none");
       pendingCard?.classList.add("d-none");
+      zoneFilterBar?.classList.add("d-none");
       emptyState.classList.add("d-none");
       if (countLabel) {
         countLabel.textContent = "Gagal memuatkan data";
@@ -446,12 +745,17 @@ function initReadPage() {
   }
 
   refreshBtn?.addEventListener("click", loadPending);
+  retryLocationBtn?.addEventListener("click", loadPending);
+  readerZoneSelect?.addEventListener("change", () => {
+    selectedZoneOverride = readerZoneSelect.value || "Makkah";
+    loadPending();
+  });
 
   unlockForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
       const enteredKey = secretKeyInput.value.trim();
-      const unlocked = await unlockDoaByKey(pendingItems, enteredKey);
+      const unlocked = await unlockDoaByKey(pendingItems, enteredKey, activeCoords);
       activeDoaId = unlocked.id;
       activeSecretKey = enteredKey;
       highlightActiveQueueItem();

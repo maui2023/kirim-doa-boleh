@@ -22,6 +22,7 @@ from backend.doa_service import (
     complete_doa,
     export_pending_feed,
     get_doa_stats,
+    list_pending_doa_feed,
     maintain_database,
     request_pending_doa,
     submit_doa,
@@ -341,6 +342,52 @@ class DatabaseAndServiceTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_prayer_location_and_visibility_filtering(self) -> None:
+        key = load_key()
+        with encrypted_db_session(enc_path=self.enc_path) as conn:
+            d_makkah = submit_doa(
+                conn,
+                key,
+                sender_name="Farah",
+                sender_phone="0123456789",
+                doa_content="Doa di Makkah.",
+                prayer_location="Makkah",
+                visibility="private",
+            )
+            d_madinah = submit_doa(
+                conn,
+                key,
+                sender_name="Hakim",
+                sender_phone="0133456789",
+                doa_content="Doa di Madinah.",
+                prayer_location="Madinah",
+                visibility="public",
+            )
+            self.assertEqual(d_makkah["prayer_location"], "Makkah")
+            self.assertEqual(d_makkah["visibility"], "private")
+            self.assertEqual(d_madinah["prayer_location"], "Madinah")
+            self.assertEqual(d_madinah["visibility"], "public")
+
+            with self.assertRaises(ValidationError):
+                submit_doa(
+                    conn,
+                    key,
+                    sender_name="X",
+                    sender_phone="0123456789",
+                    doa_content="Test",
+                    prayer_location="Jeddah",
+                )
+
+            makkah_feed = list_pending_doa_feed(conn, key, prayer_location="Makkah")
+            self.assertEqual(makkah_feed["total_pending"], 1)
+            self.assertEqual(makkah_feed["items"][0]["id"], d_makkah["id"])
+            self.assertIn("Masjidil%20Haram", makkah_feed["items"][0]["whatsapp_url"])
+
+            madinah_feed = list_pending_doa_feed(conn, key, prayer_location="Madinah")
+            self.assertEqual(madinah_feed["total_pending"], 1)
+            self.assertEqual(madinah_feed["items"][0]["id"], d_madinah["id"])
+            self.assertIn("Masjid%20Nabawi", madinah_feed["items"][0]["whatsapp_url"])
 
 
 if __name__ == "__main__":

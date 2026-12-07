@@ -242,22 +242,34 @@ export async function fetchDoaStats() {
   return data;
 }
 
-export async function fetchPendingDoaFeed() {
+export async function fetchPendingDoaFeed({ location = "", lat = null, lng = null } = {}) {
   const url = await apiUrl("/pending");
-  const resp = await fetch(`${url}?_t=${Date.now()}`, { cache: "no-store" });
+  const params = new URLSearchParams({ _t: String(Date.now()) });
+  if (location) {
+    params.set("location", location);
+  }
+  if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    params.set("lat", String(lat));
+    params.set("lng", String(lng));
+  }
+  const resp = await fetch(`${url}?${params.toString()}`, { cache: "no-store" });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.error || `Gagal memuatkan senarai doa (${resp.status}).`);
+    const err = new Error(data.error || `Gagal memuatkan senarai doa (${resp.status}).`);
+    err.status = resp.status;
+    throw err;
   }
   return {
     generated_at: data.generated_at || null,
+    prayer_location: data.prayer_location || null,
+    location_verification: data.location_verification || null,
     total_pending: Number(data.total_pending || 0),
     limit: Number(data.limit || 5),
     items: Array.isArray(data.items) ? data.items : []
   };
 }
 
-export async function unlockPendingDoa(pendingItem, secretKey) {
+export async function unlockPendingDoa(pendingItem, secretKey, coords = null) {
   if (!pendingItem || !pendingItem.id) {
     throw new Error("Rekod doa tidak ditemui.");
   }
@@ -271,16 +283,22 @@ export async function unlockPendingDoa(pendingItem, secretKey) {
     pendingItem.id
   );
 
+  const payload = {
+    doa_id: pendingItem.id,
+    secret_key: (secretKey || "").trim().toUpperCase()
+  };
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    payload.lat = coords.lat;
+    payload.lng = coords.lng;
+  }
+
   // Notify backend asynchronously to record authorized_at timestamp without blocking display.
   apiUrl("/unlock")
     .then((url) =>
       fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          doa_id: pendingItem.id,
-          secret_key: (secretKey || "").trim().toUpperCase()
-        })
+        body: JSON.stringify(payload)
       })
     )
     .catch(() => {
@@ -291,11 +309,12 @@ export async function unlockPendingDoa(pendingItem, secretKey) {
     id: pendingItem.id,
     sender_name: decrypted.sender_name,
     category: pendingItem.category,
+    prayer_location: pendingItem.prayer_location || "Makkah",
     doa_content: decrypted.doa_content
   };
 }
 
-export async function unlockDoaByKey(pendingItems, secretKey) {
+export async function unlockDoaByKey(pendingItems, secretKey, coords = null) {
   const normalizedKey = (secretKey || "").trim().toUpperCase();
   if (!normalizedKey) {
     throw new Error("Secret Key wajib diisi.");
@@ -307,17 +326,23 @@ export async function unlockDoaByKey(pendingItems, secretKey) {
       continue;
     }
     try {
-      return await unlockPendingDoa(item, normalizedKey);
+      return await unlockPendingDoa(item, normalizedKey, coords);
     } catch {
       // Try next pending item when key does not match this record.
     }
+  }
+
+  const payload = { secret_key: normalizedKey };
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    payload.lat = coords.lat;
+    payload.lng = coords.lng;
   }
 
   const url = await apiUrl("/unlock");
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ secret_key: normalizedKey })
+    body: JSON.stringify(payload)
   });
   const body = await resp.json().catch(() => ({}));
   if (!resp.ok) {
@@ -328,11 +353,19 @@ export async function unlockDoaByKey(pendingItems, secretKey) {
     id: body.id,
     sender_name: body.sender_name,
     category: body.category || "Umum",
+    prayer_location: body.prayer_location || "Makkah",
     doa_content: body.doa_content
   };
 }
 
-export async function submitDoa({ senderName, senderPhone, category, doaContent }) {
+export async function submitDoa({
+  senderName,
+  senderPhone,
+  category,
+  doaContent,
+  prayerLocation = "Makkah",
+  visibility = "private"
+}) {
   const phoneCheck = validateMalaysianPhone(senderPhone);
   if (!phoneCheck.valid) {
     throw new Error(phoneCheck.error);
@@ -340,6 +373,10 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
   const name = (senderName || "").trim();
   const content = (doaContent || "").trim();
   const cat = (category || "Umum").trim() || "Umum";
+  const resolvedLocation =
+    String(prayerLocation || "Makkah").trim().toLowerCase() === "madinah" ? "Madinah" : "Makkah";
+  const resolvedVisibility =
+    String(visibility || "private").trim().toLowerCase() === "public" ? "public" : "private";
   if (!name) {
     throw new Error("Nama pengirim wajib diisi.");
   }
@@ -361,6 +398,8 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
       sender_name: "[Tersulit]",
       sender_phone: phoneCheck.normalized,
       category: cat,
+      prayer_location: resolvedLocation,
+      visibility: resolvedVisibility,
       doa_content: "[Tersulit]",
       key_hash: keyHash,
       payload_encrypted: payloadEncrypted
@@ -375,6 +414,8 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
   return {
     id: body.id || doaId,
     secretKey,
+    prayerLocation: body.prayer_location || resolvedLocation,
+    visibility: body.visibility || resolvedVisibility,
     status: body.status || "pending",
     createdAt: body.created_at || new Date().toISOString()
   };

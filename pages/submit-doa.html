@@ -42,6 +42,47 @@
       <button id="copySecretKeyBtn" type="button" class="btn btn-krd-secondary w-100">
         <i class="bi bi-clipboard-check me-1"></i> Salin Secret Key
       </button>
+
+      <div id="privateKeyNotice" class="alert alert-warning small mt-3 mb-0 d-none" role="status">
+        <div class="fw-semibold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i> Wajib Simpan Secret Key Anda</div>
+        <div id="privateKeyNoticeBody">Sila klik <strong>Salin Secret Key</strong> dan simpan kunci ini di tempat selamat sebelum berkongsi ke media sosial.</div>
+        <div id="shareCountdownText" class="fw-bold text-dark mt-1 d-none"></div>
+      </div>
+
+      <div id="socialSharePanel" class="mt-3 pt-3 border-top d-none">
+        <h3 class="h6 fw-bold mb-1"><i class="bi bi-share-fill me-1 text-success"></i> Post ke Media Sosial</h3>
+        <p id="socialShareHint" class="small text-secondary mb-2"></p>
+        <div class="row g-2">
+          <div class="col-6">
+            <a id="shareWhatsappBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-success w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+              <i class="bi bi-whatsapp"></i> WhatsApp
+            </a>
+          </div>
+          <div class="col-6">
+            <a id="shareFacebookBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+              <i class="bi bi-facebook"></i> Facebook
+            </a>
+          </div>
+          <div class="col-6">
+            <a id="shareXBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-dark w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+              <i class="bi bi-twitter-x"></i> X (Twitter)
+            </a>
+          </div>
+          <div class="col-6">
+            <a id="shareTelegramBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-info text-white w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+              <i class="bi bi-telegram"></i> Telegram
+            </a>
+          </div>
+          <div class="col-12 d-flex gap-2">
+            <button id="copyShareTextBtn" type="button" class="btn btn-sm btn-krd-outline flex-grow-1 py-2">
+              <i class="bi bi-clipboard me-1"></i> Salin Teks Pos
+            </button>
+            <button id="shareNativeBtn" type="button" class="btn btn-sm btn-krd-secondary flex-grow-1 py-2 d-none">
+              <i class="bi bi-box-arrow-up me-1"></i> Kongsi Lain-lain
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="krd-card">
@@ -60,6 +101,46 @@
         <div class="mb-3">
           <label for="doaCategory" class="form-label fw-semibold">Kategori Doa</label>
           <select class="form-select" id="doaCategory"></select>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Lokasi Bacaan Doa <span class="text-danger">*</span></label>
+          <div class="row g-2" role="radiogroup" aria-label="Lokasi Bacaan Doa">
+            <div class="col-6">
+              <input type="radio" class="btn-check" name="prayerLocation" id="locMakkah" value="Makkah" checked>
+              <label class="btn btn-outline-success w-100 py-2 rounded-3 text-start" for="locMakkah">
+                <div class="fw-semibold small"><i class="bi bi-geo-alt-fill me-1"></i> Makkah</div>
+                <div class="text-muted" style="font-size: 0.75rem;">Masjidil Haram</div>
+              </label>
+            </div>
+            <div class="col-6">
+              <input type="radio" class="btn-check" name="prayerLocation" id="locMadinah" value="Madinah">
+              <label class="btn btn-outline-success w-100 py-2 rounded-3 text-start" for="locMadinah">
+                <div class="fw-semibold small"><i class="bi bi-geo-alt-fill me-1"></i> Madinah</div>
+                <div class="text-muted" style="font-size: 0.75rem;">Masjid Nabawi</div>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Mod Privasi Doa <span class="text-danger">*</span></label>
+          <div class="row g-2" role="radiogroup" aria-label="Mod Privasi Doa">
+            <div class="col-6">
+              <input type="radio" class="btn-check" name="doaVisibility" id="visPrivate" value="private" checked>
+              <label class="btn btn-outline-secondary w-100 py-2 rounded-3 text-start" for="visPrivate">
+                <div class="fw-semibold small"><i class="bi bi-lock-fill me-1"></i> Private</div>
+                <div class="text-muted" style="font-size: 0.75rem;">Key diberi hanya kepada pembaca dipilih</div>
+              </label>
+            </div>
+            <div class="col-6">
+              <input type="radio" class="btn-check" name="doaVisibility" id="visPublic" value="public">
+              <label class="btn btn-outline-secondary w-100 py-2 rounded-3 text-start" for="visPublic">
+                <div class="fw-semibold small"><i class="bi bi-globe2 me-1"></i> Terbuka</div>
+                <div class="text-muted" style="font-size: 0.75rem;">Key disertakan terus dalam pos media sosial</div>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div class="mb-3">

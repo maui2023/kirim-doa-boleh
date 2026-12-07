@@ -14,6 +14,11 @@ const MAX_CATEGORY_LENGTH = 60;
 const MAX_DOA_LENGTH = 2000;
 const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_FEED_LIMIT = 5;
+const GEOFENCE_RADIUS_KM = 100;
+const HOLY_ZONES = {
+  Makkah: { lat: 21.4225, lng: 39.8262 },
+  Madinah: { lat: 24.4672, lng: 39.6112 }
+};
 const SECRET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 const MY_PHONE_RE = /^601[0-9]{8,9}$/;
@@ -33,7 +38,7 @@ class HttpError extends Error {
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type"
+  "Access-Control-Allow-Headers": "Content-Type, X-Reader-Lat, X-Reader-Lng"
 };
 
 function jsonResponse(payload, status = 200) {
@@ -253,9 +258,114 @@ function formatPhoneDisplay(normalizedPhone) {
   return digits ? `+${digits}` : "-";
 }
 
-function buildWhatsappRequestUrl(phone, doaId) {
+function normalizePrayerLocation(value) {
+  const cleaned = String(value || "Makkah").trim().toLowerCase();
+  if (!cleaned || cleaned === "makkah") {
+    return "Makkah";
+  }
+  if (cleaned === "madinah") {
+    return "Madinah";
+  }
+  throw new HttpError(400, "Lokasi bacaan doa tidak sah. Pilih Makkah atau Madinah.");
+}
+
+function normalizeVisibility(value) {
+  const cleaned = String(value || "private").trim().toLowerCase();
+  if (!cleaned || cleaned === "private") {
+    return "private";
+  }
+  if (cleaned === "public" || cleaned === "terbuka") {
+    return "public";
+  }
+  throw new HttpError(400, "Mod privasi tidak sah. Pilih private atau public.");
+}
+
+function haversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function matchHolyZoneByCoords(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return null;
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+  let best = null;
+  for (const [zone, coords] of Object.entries(HOLY_ZONES)) {
+    const distanceKm = haversineDistanceKm(lat, lng, coords.lat, coords.lng);
+    if (distanceKm <= GEOFENCE_RADIUS_KM && (!best || distanceKm < best.distanceKm)) {
+      best = { zone, distanceKm };
+    }
+  }
+  return best;
+}
+
+function verifyReaderLocation(request, env, body = null) {
+  const url = new URL(request.url);
+  const rawLat =
+    body?.lat ?? url.searchParams.get("lat") ?? request.headers.get("X-Reader-Lat");
+  const rawLng =
+    body?.lng ?? url.searchParams.get("lng") ?? request.headers.get("X-Reader-Lng");
+
+  if (
+    rawLat !== null &&
+    rawLat !== undefined &&
+    rawLat !== "" &&
+    rawLng !== null &&
+    rawLng !== undefined &&
+    rawLng !== ""
+  ) {
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    const matched = matchHolyZoneByCoords(lat, lng);
+    if (matched) {
+      return {
+        allowed: true,
+        mode: "gps",
+        detectedZone: matched.zone,
+        distanceKm: Math.round(matched.distanceKm * 10) / 10
+      };
+    }
+  }
+
+  const cfCountry = String(request.cf?.country || "").trim().toUpperCase();
+  if (cfCountry === "SA") {
+    return {
+      allowed: true,
+      mode: "geoip_sa",
+      detectedZone: null
+    };
+  }
+
+  if (
+    env?.ALLOW_LOCAL_DEV === "true" ||
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1"
+  ) {
+    return {
+      allowed: true,
+      mode: "local_dev",
+      detectedZone: null
+    };
+  }
+
+  throw new HttpError(
+    403,
+    "Akses bacaan doa terhad kepada pembaca di Tanah Suci (Makkah/Madinah) sahaja. Sila aktifkan GPS dan sambungan data anda."
+  );
+}
+
+function buildWhatsappRequestUrl(phone, doaId, prayerLocation = "Makkah") {
+  const place = prayerLocation === "Madinah" ? "Masjid Nabawi" : "Masjidil Haram";
   const message =
-    "Assalamualaikum. Saya berada di Masjidil Haram dan ingin memohon keizinan " +
+    `Assalamualaikum. Saya berada di ${place} dan ingin memohon keizinan ` +
     `untuk membacakan doa kiriman anda (Rujukan: ${doaId.slice(0, 8).toUpperCase()}). ` +
     "Sila balas dengan Secret Key anda jika bersetuju. Terima kasih.";
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
@@ -273,6 +383,8 @@ async function ensureSchema(db) {
         sender_name TEXT NOT NULL,
         sender_phone_encrypted TEXT NOT NULL,
         category TEXT NOT NULL DEFAULT 'Umum',
+        prayer_location TEXT NOT NULL DEFAULT 'Makkah' CHECK (prayer_location IN ('Makkah', 'Madinah')),
+        visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
         doa_content TEXT NOT NULL,
         key_hash TEXT NOT NULL,
         payload_encrypted TEXT NOT NULL,
@@ -284,8 +396,25 @@ async function ensureSchema(db) {
       )`
     )
     .run();
+  const tableInfo = await db.prepare("PRAGMA table_info(doa)").all();
+  const cols = new Set((tableInfo?.results || []).map((col) => col.name));
+  if (cols.size > 0 && !cols.has("prayer_location")) {
+    await db
+      .prepare("ALTER TABLE doa ADD COLUMN prayer_location TEXT NOT NULL DEFAULT 'Makkah'")
+      .run();
+  }
+  if (cols.size > 0 && !cols.has("visibility")) {
+    await db
+      .prepare("ALTER TABLE doa ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'")
+      .run();
+  }
   await db
     .prepare("CREATE INDEX IF NOT EXISTS idx_doa_status_created ON doa (status, created_at)")
+    .run();
+  await db
+    .prepare(
+      "CREATE INDEX IF NOT EXISTS idx_doa_status_location_created ON doa (status, prayer_location, created_at)"
+    )
     .run();
   await db
     .prepare("CREATE INDEX IF NOT EXISTS idx_doa_expires_at ON doa (expires_at)")
@@ -370,43 +499,66 @@ async function handleStats(env) {
   });
 }
 
-async function handlePending(env) {
+async function handlePending(request, env) {
   await ensureSchema(env.DB);
+  const locationCheck = verifyReaderLocation(request, env);
   const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
   const nowIso = new Date().toISOString();
+  const url = new URL(request.url);
+  const requestedLocation = url.searchParams.get("location");
+  const activeLocation =
+    requestedLocation && requestedLocation.trim()
+      ? normalizePrayerLocation(requestedLocation)
+      : locationCheck.detectedZone;
+
+  let whereSql = "status IN ('pending', 'authorized') AND expires_at > ?";
+  const countParams = [nowIso];
+  if (activeLocation) {
+    whereSql += " AND prayer_location = ?";
+    countParams.push(activeLocation);
+  }
 
   const countRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS total FROM doa WHERE status IN ('pending', 'authorized') AND expires_at > ?"
+    `SELECT COUNT(*) AS total FROM doa WHERE ${whereSql}`
   )
-    .bind(nowIso)
+    .bind(...countParams)
     .first();
 
   const { results } = await env.DB.prepare(
-    `SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
+    `SELECT id, sender_phone_encrypted, category, prayer_location, visibility,
+            payload_encrypted, status, created_at
      FROM doa
-     WHERE status IN ('pending', 'authorized') AND expires_at > ?
+     WHERE ${whereSql}
      ORDER BY created_at ASC
      LIMIT ?`
   )
-    .bind(nowIso, DEFAULT_FEED_LIMIT)
+    .bind(...countParams, DEFAULT_FEED_LIMIT)
     .all();
 
   const items = [];
   for (const row of results || []) {
     const phone = await decryptTextWithKey(row.sender_phone_encrypted, masterKey, row.id);
+    const rowLocation = row.prayer_location || "Makkah";
     items.push({
       id: row.id,
       category: row.category,
+      prayer_location: rowLocation,
+      visibility: row.visibility || "private",
       status: row.status,
       created_at: row.created_at,
       sender_phone_display: formatPhoneDisplay(phone),
-      whatsapp_url: buildWhatsappRequestUrl(phone, row.id),
+      whatsapp_url: buildWhatsappRequestUrl(phone, row.id, rowLocation),
       payload_encrypted: row.payload_encrypted
     });
   }
 
   return jsonResponse({
     generated_at: nowIso,
+    prayer_location: activeLocation || null,
+    location_verification: {
+      mode: locationCheck.mode,
+      detected_zone: locationCheck.detectedZone
+    },
     total_pending: Number(countRow?.total || 0),
     limit: DEFAULT_FEED_LIMIT,
     items
@@ -421,6 +573,8 @@ async function handleSubmit(request, env) {
   const name = String(body.sender_name || "").trim();
   const content = String(body.doa_content || "").trim();
   const category = String(body.category || "Umum").trim() || "Umum";
+  const prayerLocation = normalizePrayerLocation(body.prayer_location);
+  const visibility = normalizeVisibility(body.visibility);
   if (!name || name.length > MAX_NAME_LENGTH) {
     throw new HttpError(400, `Nama pengirim wajib diisi (maksimum ${MAX_NAME_LENGTH} aksara).`);
   }
@@ -472,15 +626,17 @@ async function handleSubmit(request, env) {
 
   await env.DB.prepare(
     `INSERT INTO doa (
-      id, sender_name, sender_phone_encrypted, category, doa_content,
-      key_hash, payload_encrypted, status, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      id, sender_name, sender_phone_encrypted, category, prayer_location, visibility,
+      doa_content, key_hash, payload_encrypted, status, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
   )
     .bind(
       doaId,
       name,
       phoneEncrypted,
       category,
+      prayerLocation,
+      visibility,
       content,
       keyHash,
       payloadEncrypted,
@@ -502,6 +658,8 @@ async function handleSubmit(request, env) {
   const responsePayload = {
     id: doaId,
     status: "pending",
+    prayer_location: prayerLocation,
+    visibility,
     created_at: createdAt
   };
   if (generatedSecretKey) {
@@ -513,6 +671,7 @@ async function handleSubmit(request, env) {
 async function handleUnlock(request, env) {
   await ensureSchema(env.DB);
   const body = await readJsonBody(request);
+  verifyReaderLocation(request, env, body);
   const doaId = String(body.doa_id || "").trim();
   const secretKey = String(body.secret_key || "").trim().toUpperCase();
   if (!secretKey) {
@@ -522,13 +681,13 @@ async function handleUnlock(request, env) {
   const candidateHash = await sha256Hex(secretKey);
   const row = doaId
     ? await env.DB.prepare(
-        `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+        `SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted, key_hash, status, expires_at
          FROM doa WHERE id = ?`
       )
         .bind(doaId)
         .first()
     : await env.DB.prepare(
-        `SELECT id, sender_name, category, doa_content, payload_encrypted, key_hash, status, expires_at
+        `SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted, key_hash, status, expires_at
          FROM doa WHERE key_hash = ?`
       )
         .bind(candidateHash)
@@ -568,6 +727,7 @@ async function handleUnlock(request, env) {
     id: row.id,
     sender_name: senderName,
     category: row.category,
+    prayer_location: row.prayer_location || "Makkah",
     doa_content: doaContent,
     status: "authorized",
     authorized_at: nowIso
@@ -641,7 +801,7 @@ export default {
           return await handleStats(env);
         }
         if (request.method === "GET" && url.pathname === "/api/pending") {
-          return await handlePending(env);
+          return await handlePending(request, env);
         }
         if (request.method === "POST" && url.pathname === "/api/submit") {
           return await handleSubmit(request, env);

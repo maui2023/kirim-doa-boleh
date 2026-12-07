@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS doa (
     sender_name TEXT NOT NULL,
     sender_phone_encrypted TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'Umum',
+    prayer_location TEXT NOT NULL DEFAULT 'Makkah' CHECK (prayer_location IN ('Makkah', 'Madinah')),
+    visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
     doa_content TEXT NOT NULL,
     key_hash TEXT NOT NULL,
     payload_encrypted TEXT,
@@ -16,6 +18,7 @@ CREATE TABLE IF NOT EXISTS doa (
 );
 
 CREATE INDEX IF NOT EXISTS idx_doa_status_created ON doa (status, created_at);
+CREATE INDEX IF NOT EXISTS idx_doa_status_location_created ON doa (status, prayer_location, created_at);
 CREATE INDEX IF NOT EXISTS idx_doa_expires_at ON doa (expires_at);
 
 CREATE TABLE IF NOT EXISTS doa_stats (

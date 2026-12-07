@@ -100,7 +100,10 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
   }
 
   // Pending feed returns max 5 earliest items (FIFO), with encrypted payload and no plaintext PII
-  const pendingRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  const pendingRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending?lat=21.4225&lng=39.8262"),
+    env
+  );
   assert.equal(pendingRes.status, 200);
   const feed = await pendingRes.json();
   assert.equal(feed.total_pending, 6);
@@ -124,7 +127,12 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
     new Request("https://example.workers.dev/api/unlock", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doa_id: submitted[0].id, secret_key: "KRD-WRONG-0000" })
+      body: JSON.stringify({
+        doa_id: submitted[0].id,
+        secret_key: "KRD-WRONG-0000",
+        lat: 21.4225,
+        lng: 39.8262
+      })
     }),
     env
   );
@@ -135,7 +143,12 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
     new Request("https://example.workers.dev/api/unlock", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doa_id: submitted[0].id, secret_key: submitted[0].secret_key })
+      body: JSON.stringify({
+        doa_id: submitted[0].id,
+        secret_key: submitted[0].secret_key,
+        lat: 21.4225,
+        lng: 39.8262
+      })
     }),
     env
   );
@@ -146,7 +159,10 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
   assert.equal(unlocked.doa_content, "Kandungan doa rahsia 0");
 
   // Unlocked (authorized) item remains in pending list until completed
-  const pendingUnlockedRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  const pendingUnlockedRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending?lat=21.4225&lng=39.8262"),
+    env
+  );
   assert.equal(pendingUnlockedRes.status, 200);
   const feedUnlocked = await pendingUnlockedRes.json();
   assert.equal(feedUnlocked.total_pending, 6);
@@ -165,7 +181,10 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
   );
   assert.equal(completeRes.status, 200);
 
-  const pendingAfterRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  const pendingAfterRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending?lat=21.4225&lng=39.8262"),
+    env
+  );
   const feedAfter = await pendingAfterRes.json();
   assert.equal(feedAfter.total_pending, 5);
   assert.equal(feedAfter.items.some((item) => item.id === submitted[0].id), false);
@@ -199,17 +218,18 @@ test("Client WebCrypto (assets/js/doa.js) integrates end-to-end with Worker D1 A
   });
   assert.match(sub.secretKey, /^KRD-/);
 
-  const feed = await clientDoa.fetchPendingDoaFeed();
+  const makkahCoords = { lat: 21.4225, lng: 39.8262 };
+  const feed = await clientDoa.fetchPendingDoaFeed(makkahCoords);
   assert.equal(feed.total_pending, 1);
   assert.equal(feed.items[0].sender_phone_display, "+6019-222 3344");
   assert.ok(feed.items[0].whatsapp_url.startsWith("https://wa.me/60192223344?text="));
 
-  const unlocked = await clientDoa.unlockPendingDoa(feed.items[0], sub.secretKey);
+  const unlocked = await clientDoa.unlockPendingDoa(feed.items[0], sub.secretKey, makkahCoords);
   assert.equal(unlocked.sender_name, "Khadijah");
   assert.equal(unlocked.doa_content, "Semoga dikurniakan kesembuhan sepenuhnya.");
 
   await clientDoa.completeDoa(feed.items[0].id, sub.secretKey);
-  const feedAfter = await clientDoa.fetchPendingDoaFeed();
+  const feedAfter = await clientDoa.fetchPendingDoaFeed(makkahCoords);
   assert.equal(feedAfter.total_pending, 0);
 });
 
@@ -268,29 +288,34 @@ test("unlockDoaByKey and /api/unlock support key-only lookup and completed statu
     doaContent: "Doa kedua untuk dibuka terus dengan key."
   });
 
-  const feed = await clientDoa.fetchPendingDoaFeed();
+  const makkahCoords = { lat: 21.4225, lng: 39.8262 };
+  const feed = await clientDoa.fetchPendingDoaFeed(makkahCoords);
   assert.equal(feed.items.length, 2);
 
   // Unlock second item directly via key without selecting it first
-  const unlockedSecond = await clientDoa.unlockDoaByKey(feed.items, second.secretKey.toLowerCase());
+  const unlockedSecond = await clientDoa.unlockDoaByKey(
+    feed.items,
+    second.secretKey.toLowerCase(),
+    makkahCoords
+  );
   assert.equal(unlockedSecond.id, second.id);
   assert.equal(unlockedSecond.sender_name, "Siti");
   assert.equal(unlockedSecond.doa_content, "Doa kedua untuk dibuka terus dengan key.");
 
   // Complete second doa, then verify key-only unlock reports it as completed
   await clientDoa.completeDoa(second.id, second.secretKey);
-  const feedAfterComplete = await clientDoa.fetchPendingDoaFeed();
+  const feedAfterComplete = await clientDoa.fetchPendingDoaFeed(makkahCoords);
   assert.equal(feedAfterComplete.items.length, 1);
   assert.equal(feedAfterComplete.items[0].id, first.id);
 
   await assert.rejects(
-    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, second.secretKey),
+    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, second.secretKey, makkahCoords),
     /Doa ini telah selesai dibaca\./
   );
 
   // Unknown key reports invalid key
   await assert.rejects(
-    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, "KRD-0000-ZZZZ"),
+    () => clientDoa.unlockDoaByKey(feedAfterComplete.items, "KRD-0000-ZZZZ", makkahCoords),
     /Secret Key tidak sah\./
   );
 });
@@ -376,5 +401,120 @@ test("DOA_TEMPLATES use {nama} placeholders without -ku or kami", async () => {
   assert.ok(byId[5].includes("{nama} dan pasangannya"));
   assert.ok(byId[6].includes("kesakitan {nama}"));
   assert.ok(byId[9].includes("keluarga {nama}"));
+});
+
+test("Geofencing 100km, Saudi Geo-IP fallback, and Makkah/Madinah zone filtering", async () => {
+  const env = createEnv();
+
+  const submitMakkahRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sender_name: "Umar",
+        sender_phone: "0121112222",
+        category: "Keluarga",
+        prayer_location: "Makkah",
+        visibility: "private",
+        doa_content: "Doa di Makkah."
+      })
+    }),
+    env
+  );
+  assert.equal(submitMakkahRes.status, 200);
+  const makkahDoa = await submitMakkahRes.json();
+  assert.equal(makkahDoa.prayer_location, "Makkah");
+  assert.equal(makkahDoa.visibility, "private");
+
+  const submitMadinahRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sender_name: "Zainab",
+        sender_phone: "0132223333",
+        category: "Rezeki",
+        prayer_location: "Madinah",
+        visibility: "public",
+        doa_content: "Doa di Madinah."
+      })
+    }),
+    env
+  );
+  assert.equal(submitMadinahRes.status, 200);
+  const madinahDoa = await submitMadinahRes.json();
+  assert.equal(madinahDoa.prayer_location, "Madinah");
+  assert.equal(madinahDoa.visibility, "public");
+
+  // 1. No GPS & non-SA country rejected with 403
+  const blockedNoLoc = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending"),
+    env
+  );
+  assert.equal(blockedNoLoc.status, 403);
+
+  // 2. Malaysia GPS coordinates rejected with 403
+  const blockedMyGps = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending?lat=3.139&lng=101.6869"),
+    env
+  );
+  assert.equal(blockedMyGps.status, 403);
+
+  const blockedUnlock = await worker.fetch(
+    new Request("https://example.workers.dev/api/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        doa_id: makkahDoa.id,
+        secret_key: makkahDoa.secret_key,
+        lat: 3.139,
+        lng: 101.6869
+      })
+    }),
+    env
+  );
+  assert.equal(blockedUnlock.status, 403);
+
+  // 3. Madinah GPS auto-filters to Madinah zone
+  const madinahGpsRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/pending?lat=24.4672&lng=39.6112"),
+    env
+  );
+  assert.equal(madinahGpsRes.status, 200);
+  const madinahFeed = await madinahGpsRes.json();
+  assert.equal(madinahFeed.location_verification.mode, "gps");
+  assert.equal(madinahFeed.location_verification.detected_zone, "Madinah");
+  assert.equal(madinahFeed.prayer_location, "Madinah");
+  assert.equal(madinahFeed.items.length, 1);
+  assert.equal(madinahFeed.items[0].id, madinahDoa.id);
+
+  // 4. Saudi Geo-IP fallback (no GPS) allows access and manual zone selection
+  const saReq = new Request("https://example.workers.dev/api/pending?location=Makkah", {
+    headers: { "Content-Type": "application/json" }
+  });
+  Object.defineProperty(saReq, "cf", { value: { country: "SA" } });
+  const saRes = await worker.fetch(saReq, env);
+  assert.equal(saRes.status, 200);
+  const saFeed = await saRes.json();
+  assert.equal(saFeed.location_verification.mode, "geoip_sa");
+  assert.equal(saFeed.location_verification.detected_zone, null);
+  assert.equal(saFeed.prayer_location, "Makkah");
+  assert.equal(saFeed.items.length, 1);
+  assert.equal(saFeed.items[0].id, makkahDoa.id);
+
+  // 5. Saudi Geo-IP fallback also allows unlock
+  const saUnlockReq = new Request("https://example.workers.dev/api/unlock", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      doa_id: makkahDoa.id,
+      secret_key: makkahDoa.secret_key
+    })
+  });
+  Object.defineProperty(saUnlockReq, "cf", { value: { country: "SA" } });
+  const saUnlockRes = await worker.fetch(saUnlockReq, env);
+  assert.equal(saUnlockRes.status, 200);
+  const saUnlocked = await saUnlockRes.json();
+  assert.equal(saUnlocked.prayer_location, "Makkah");
 });
 
