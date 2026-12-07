@@ -66,13 +66,14 @@ test("GET /api/health checks D1 binding and DOA_ENCRYPTION_KEY", async () => {
   assert.equal(resOk.status, 200);
   const bodyOk = await resOk.json();
   assert.equal(bodyOk.ok, true);
-  assert.equal(bodyOk.runtime, "cloudflare-d1");
+  assert.equal("runtime" in bodyOk, false);
+  assert.equal("encryption_key_configured" in bodyOk, false);
 
   const envMissingKey = createEnv({ DOA_ENCRYPTION_KEY: "" });
   const resMissing = await worker.fetch(new Request("https://example.workers.dev/api/health"), envMissingKey);
   const bodyMissing = await resMissing.json();
   assert.equal(bodyMissing.ok, false);
-  assert.equal(bodyMissing.encryption_key_configured, false);
+  assert.equal("encryption_key_configured" in bodyMissing, false);
 });
 
 test("D1 worker API handles submit, 5-item pending list, unlock, complete, and privacy", async () => {
@@ -138,6 +139,15 @@ test("D1 worker API handles submit, 5-item pending list, unlock, complete, and p
   assert.equal(unlocked.status, "authorized");
   assert.equal(unlocked.sender_name, "Pengirim 5");
   assert.equal(unlocked.doa_content, "Kandungan doa rahsia 5");
+
+  // Unlocked (authorized) item remains in pending list until completed
+  const pendingUnlockedRes = await worker.fetch(new Request("https://example.workers.dev/api/pending"), env);
+  assert.equal(pendingUnlockedRes.status, 200);
+  const feedUnlocked = await pendingUnlockedRes.json();
+  assert.equal(feedUnlocked.total_pending, 6);
+  const authorizedItem = feedUnlocked.items.find((item) => item.id === submitted[5].id);
+  assert.ok(authorizedItem);
+  assert.equal(authorizedItem.status, "authorized");
 
   // Complete removes from pending list
   const completeRes = await worker.fetch(

@@ -328,7 +328,7 @@ async function handlePending(env) {
   const nowIso = new Date().toISOString();
 
   const countRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS total FROM doa WHERE status = 'pending' AND expires_at > ?"
+    "SELECT COUNT(*) AS total FROM doa WHERE status IN ('pending', 'authorized') AND expires_at > ?"
   )
     .bind(nowIso)
     .first();
@@ -336,7 +336,7 @@ async function handlePending(env) {
   const { results } = await env.DB.prepare(
     `SELECT id, sender_phone_encrypted, category, payload_encrypted, status, created_at
      FROM doa
-     WHERE status = 'pending' AND expires_at > ?
+     WHERE status IN ('pending', 'authorized') AND expires_at > ?
      ORDER BY created_at DESC
      LIMIT ?`
   )

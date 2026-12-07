@@ -222,11 +222,19 @@ function initReadPage() {
   const timeBadge = document.getElementById("pendingDoaTime");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
-  const unlockedCard = document.getElementById("unlockedDoaCard");
+  const unlockedModalEl = document.getElementById("unlockedDoaModal");
   const unlockedSender = document.getElementById("unlockedSenderName");
   const unlockedCategory = document.getElementById("unlockedCategory");
   const unlockedContent = document.getElementById("unlockedDoaContent");
   const completeBtn = document.getElementById("markCompletedBtn");
+  const closeUnlockedModalBtn = document.getElementById("closeUnlockedModalBtn");
+
+  function getUnlockedModal() {
+    if (!unlockedModalEl || !window.bootstrap?.Modal) {
+      return null;
+    }
+    return window.bootstrap.Modal.getOrCreateInstance(unlockedModalEl);
+  }
 
   let pendingItems = [];
   let activeDoaId = null;
@@ -251,7 +259,6 @@ function initReadPage() {
     if (activeDoaId !== pending.id) {
       activeSecretKey = null;
       secretKeyInput.value = "";
-      unlockedCard.classList.add("d-none");
     }
 
     activeDoaId = pending.id;
@@ -282,11 +289,22 @@ function initReadPage() {
     refEl.className = "badge text-bg-dark";
     refEl.textContent = `#${index + 1} • ${item.id.slice(0, 8).toUpperCase()}`;
 
+    const badgesWrap = document.createElement("div");
+    badgesWrap.className = "d-flex align-items-center gap-1 flex-wrap";
+
+    if (item.status === "authorized") {
+      const statusEl = document.createElement("span");
+      statusEl.className = "badge rounded-pill text-bg-warning";
+      statusEl.textContent = "Belum Selesai";
+      badgesWrap.append(statusEl);
+    }
+
     const catEl = document.createElement("span");
     catEl.className = "badge rounded-pill text-bg-light border";
     catEl.textContent = item.category;
+    badgesWrap.append(catEl);
 
-    topRow.append(refEl, catEl);
+    topRow.append(refEl, badgesWrap);
 
     const metaRow = document.createElement("div");
     metaRow.className = "d-flex align-items-center small text-muted mb-2";
@@ -342,7 +360,7 @@ function initReadPage() {
   }
 
   async function loadPending() {
-    unlockedCard.classList.add("d-none");
+    getUnlockedModal()?.hide();
     errorAlert?.classList.add("d-none");
     activeSecretKey = null;
     if (countLabel) {
@@ -411,8 +429,12 @@ function initReadPage() {
       unlockedSender.textContent = unlocked.sender_name;
       unlockedCategory.textContent = unlocked.category;
       unlockedContent.textContent = unlocked.doa_content;
-      unlockedCard.classList.remove("d-none");
-      unlockedCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (completeBtn) {
+        completeBtn.classList.remove("d-none");
+        completeBtn.disabled = false;
+      }
+      closeUnlockedModalBtn?.classList.add("d-none");
+      getUnlockedModal()?.show();
       showToast("Doa berjaya dinyahsulit. Semoga Allah memakbulkan doa ini.", "success");
     } catch (err) {
       showToast(err.message || "Secret Key tidak sah.", "danger");
@@ -430,14 +452,20 @@ function initReadPage() {
       await completeDoa(activeDoaId, activeSecretKey);
       secretKeyInput.value = "";
       activeSecretKey = null;
+      completeBtn.classList.add("d-none");
+      closeUnlockedModalBtn?.classList.remove("d-none");
       showToast("Alhamdulillah, doa telah ditanda selesai dibaca.", "success");
-      await loadPending();
     } catch (err) {
       showToast(err.message || "Gagal menanda doa selesai.", "danger");
     } finally {
       completeBtn.disabled = false;
       completeBtn.innerHTML = originalHtml;
     }
+  });
+
+  closeUnlockedModalBtn?.addEventListener("click", async () => {
+    getUnlockedModal()?.hide();
+    await loadPending();
   });
 
   loadPending();
