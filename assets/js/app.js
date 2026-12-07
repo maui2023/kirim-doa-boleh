@@ -81,22 +81,12 @@ function initSubmitPage() {
       }
       if (health.ok) {
         statusTextEl.textContent =
-          "Disambungkan ke pangkalan data Cloudflare D1. Kandungan doa disulitkan dengan AES-256-GCM dan boleh terus dilihat oleh pembaca lain.";
-      } else if (health.encryption_key_empty) {
+          "Sistem sedia menerima kiriman doa. Kandungan doa dilindungi secara peribadi dan boleh terus dilihat oleh pembaca lain.";
+      } else {
         statusBannerEl.classList.remove("alert-light");
         statusBannerEl.classList.add("alert-warning");
         statusTextEl.textContent =
-          "DOA_ENCRYPTION_KEY telah didaftarkan tetapi nilainya kosong. Sila muat naik semula nilai kunci dengan npx wrangler secret put DOA_ENCRYPTION_KEY.";
-      } else if (!health.encryption_key_configured) {
-        statusBannerEl.classList.remove("alert-light");
-        statusBannerEl.classList.add("alert-warning");
-        statusTextEl.textContent =
-          "Pangkalan data D1 belum lengkap: DOA_ENCRYPTION_KEY belum ditetapkan dalam Cloudflare Worker Secrets.";
-      } else if (!health.db_ready) {
-        statusBannerEl.classList.remove("alert-light");
-        statusBannerEl.classList.add("alert-warning");
-        statusTextEl.textContent =
-          "Pangkalan data D1 (binding DB) belum disambungkan pada Worker ini.";
+          "Perkhidmatan sedang diselenggara buat sementara waktu. Sila cuba sebentar lagi.";
       }
     })
     .catch(() => {
@@ -184,11 +174,11 @@ function initSubmitPage() {
       secretKeyDisplay.textContent = result.secretKey;
       if (syncStatusEl) {
         syncStatusEl.textContent =
-          "Doa anda telah disimpan ke Cloudflare D1 dan kini boleh dilihat oleh pembaca di halaman Baca Doa. Simpan Secret Key ini dan berikan hanya kepada pembaca sah.";
+          "Doa anda telah disimpan dan kini boleh dilihat oleh pembaca di halaman Baca Doa. Simpan Secret Key ini dan berikan hanya kepada pembaca sah.";
       }
       resultCard.classList.remove("d-none");
       resultCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      showToast("Doa berjaya disimpan ke Cloudflare D1!", "success");
+      showToast("Doa berjaya dihantar dan disimpan!", "success");
       pendingPayload = null;
     } catch (err) {
       confirmModal?.hide();
@@ -389,8 +379,8 @@ function initReadPage() {
 
       if (feedMetaLabel) {
         feedMetaLabel.textContent = feed.generated_at
-          ? `Dikemas kini: ${formatDoaTimestamp(feed.generated_at)} (Cloudflare D1)`
-          : "Cloudflare D1";
+          ? `Dikemas kini: ${formatDoaTimestamp(feed.generated_at)}`
+          : "";
       }
 
       if (pendingItems.length === 0) {
@@ -423,7 +413,7 @@ function initReadPage() {
         countLabel.textContent = "Gagal memuatkan data";
       }
       if (errorAlert) {
-        errorAlert.textContent = err.message || "Gagal memuatkan senarai doa daripada Cloudflare D1.";
+        errorAlert.textContent = err.message || "Gagal memuatkan senarai doa daripada pelayan.";
         errorAlert.classList.remove("d-none");
       }
     }
@@ -459,7 +449,7 @@ function initReadPage() {
     }
     const originalHtml = completeBtn.innerHTML;
     completeBtn.disabled = true;
-    completeBtn.textContent = "Mengemas kini D1...";
+    completeBtn.textContent = "Mengemas kini...";
     try {
       await completeDoa(activeDoaId, activeSecretKey);
       secretKeyInput.value = "";

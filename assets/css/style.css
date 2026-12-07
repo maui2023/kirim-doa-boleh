@@ -134,13 +134,6 @@ body {
   color: var(--krd-primary-dark);
 }
 
-.badge-simulasi {
-  background-color: var(--krd-secondary-soft);
-  color: #4A3912;
-  border: 1px solid var(--krd-secondary);
-  font-weight: 600;
-}
-
 .bottom-nav {
   position: fixed;
   bottom: 0;

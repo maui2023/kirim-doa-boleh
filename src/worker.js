@@ -92,10 +92,8 @@ async function sha256Hex(value) {
 async function loadMasterCryptoKey(keyStr, usages) {
   const raw = String(keyStr || "").trim();
   if (!raw) {
-    throw new HttpError(
-      500,
-      "DOA_ENCRYPTION_KEY belum ditetapkan di Cloudflare Worker Secrets."
-    );
+    console.error("Server configuration error: DOA_ENCRYPTION_KEY is missing or empty.");
+    throw new HttpError(500, "Ralat konfigurasi pelayan.");
   }
 
   let keyBytes = null;
@@ -123,10 +121,8 @@ async function loadMasterCryptoKey(keyStr, usages) {
   // 3. Passphrase >= 16 characters
   if (!keyBytes) {
     if (raw.length < MIN_PASSPHRASE_LENGTH) {
-      throw new HttpError(
-        500,
-        "DOA_ENCRYPTION_KEY mesti sekurang-kurangnya 16 aksara atau kunci 256-bit."
-      );
+      console.error("Server configuration error: DOA_ENCRYPTION_KEY is shorter than minimum length.");
+      throw new HttpError(500, "Ralat konfigurasi pelayan.");
     }
     keyBytes = await sha256Bytes(textEncoder.encode(`kirim-doa-aes256-gcm-v1:${raw}`));
   }
@@ -267,7 +263,8 @@ function buildWhatsappRequestUrl(phone, doaId) {
 
 async function ensureSchema(db) {
   if (!db) {
-    throw new HttpError(500, "Binding Cloudflare D1 (DB) belum dikonfigurasi.");
+    console.error("Server configuration error: DB binding is not configured.");
+    throw new HttpError(500, "Ralat konfigurasi pelayan.");
   }
   await db
     .prepare(
@@ -321,12 +318,7 @@ async function handleHealth(env) {
   const hasKeyProp = typeof env.DOA_ENCRYPTION_KEY === "string";
   const keyNonEmpty = hasKeyProp && env.DOA_ENCRYPTION_KEY.trim().length > 0;
   return jsonResponse({
-    ok: dbOk && keyNonEmpty,
-    db_bound: Boolean(env.DB),
-    db_ready: dbOk,
-    encryption_key_configured: keyNonEmpty,
-    encryption_key_empty: hasKeyProp && !keyNonEmpty,
-    runtime: "cloudflare-d1"
+    ok: dbOk && keyNonEmpty
   });
 }
 

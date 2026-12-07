@@ -1,7 +1,7 @@
-// Real data & cryptographic client module for Kirim Doa (Cloudflare Workers + D1).
+// Real data & cryptographic client module for Kirim Doa.
 // - Reads up to 5 pending prayers via GET /api/pending.
-// - Submits prayers via POST /api/submit with client-generated Secret Key & AES-256-GCM encrypted payload.
-// - Decrypts doa content client-side using WebCrypto AES-256-GCM with the sender's Secret Key.
+// - Submits prayers via POST /api/submit with client-generated Secret Key & encrypted payload.
+// - Decrypts doa content client-side using the sender's Secret Key.
 // - Marks prayers completed via POST /api/complete.
 
 import { APP_CONFIG } from "./config.js";
@@ -208,7 +208,7 @@ async function resolveApiBaseUrl() {
             return localBase;
           }
         } catch {
-          // Local API unavailable; fall back to deployed Cloudflare Workers endpoint.
+          // Local API unavailable; fall back to deployed API endpoint.
         }
       }
       return APP_CONFIG.appDomain ? remoteBase : localBase;
@@ -237,7 +237,7 @@ export async function fetchPendingDoaFeed() {
   const resp = await fetch(`${url}?_t=${Date.now()}`, { cache: "no-store" });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.error || `Gagal memuatkan senarai doa dari pangkalan data D1 (${resp.status}).`);
+    throw new Error(data.error || `Gagal memuatkan senarai doa (${resp.status}).`);
   }
   return {
     generated_at: data.generated_at || null,
@@ -322,7 +322,7 @@ export async function submitDoa({ senderName, senderPhone, category, doaContent 
 
   const body = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(body.error || `Gagal menyimpan doa ke Cloudflare D1 (${resp.status}).`);
+    throw new Error(body.error || `Gagal menyimpan doa (${resp.status}).`);
   }
 
   return {
