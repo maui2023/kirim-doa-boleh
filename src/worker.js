@@ -29,9 +29,10 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, details = null) {
     super(message);
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -307,13 +308,93 @@ function matchHolyZoneByCoords(lat, lng) {
   return best;
 }
 
-function verifyReaderLocation(request, env, body = null) {
+const RDAP_CACHE = new Map();
+const RDAP_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const RDAP_CACHE_MAX = 500;
+
+function isPublicClientIp(ip) {
+  const cleaned = String(ip || "").trim();
+  if (!cleaned) {
+    return false;
+  }
+  if (
+    cleaned === "127.0.0.1" ||
+    cleaned === "::1" ||
+    cleaned.startsWith("10.") ||
+    cleaned.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(cleaned)
+  ) {
+    return false;
+  }
+  return /^[0-9a-fA-F:.]+$/.test(cleaned);
+}
+
+async function lookupRdapIpCountry(ip) {
+  if (!isPublicClientIp(ip)) {
+    return null;
+  }
+  const now = Date.now();
+  const cached = RDAP_CACHE.get(ip);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 2000) : null;
+  try {
+    const resp = await fetch(`https://rdap.db.ripe.net/ip/${encodeURIComponent(ip)}`, {
+      headers: { Accept: "application/rdap+json, application/json" },
+      signal: controller ? controller.signal : undefined
+    });
+    if (!resp.ok) {
+      return null;
+    }
+    const data = await resp.json();
+    const result = {
+      country: String(data?.country || "").trim().toUpperCase(),
+      name: String(data?.name || "").trim()
+    };
+    if (RDAP_CACHE.size >= RDAP_CACHE_MAX) {
+      const oldestKey = RDAP_CACHE.keys().next().value;
+      if (oldestKey) {
+        RDAP_CACHE.delete(oldestKey);
+      }
+    }
+    RDAP_CACHE.set(ip, { value: result, expiresAt: now + RDAP_CACHE_TTL_MS });
+    return result;
+  } catch {
+    return null;
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function buildIpLocationLabel({ clientIp, cfCountry, cfCity, rdap }) {
+  const parts = [];
+  if (cfCity) {
+    parts.push(cfCity);
+  }
+  if (rdap?.country === "SA") {
+    parts.push(rdap.name ? `Arab Saudi (${rdap.name})` : "Arab Saudi (SA)");
+  } else if (cfCountry) {
+    parts.push(cfCountry === "SA" ? "Arab Saudi (SA)" : cfCountry);
+  }
+  if (clientIp) {
+    parts.push(clientIp);
+  }
+  return parts.join(" • ") || "Lokasi rangkaian tidak dikenal pasti";
+}
+
+async function verifyReaderLocation(request, env, body = null) {
   const url = new URL(request.url);
   const rawLat =
     body?.lat ?? url.searchParams.get("lat") ?? request.headers.get("X-Reader-Lat");
   const rawLng =
     body?.lng ?? url.searchParams.get("lng") ?? request.headers.get("X-Reader-Lng");
 
+  let gpsInfo = null;
   if (
     rawLat !== null &&
     rawLat !== undefined &&
@@ -324,23 +405,68 @@ function verifyReaderLocation(request, env, body = null) {
   ) {
     const lat = Number(rawLat);
     const lng = Number(rawLng);
-    const matched = matchHolyZoneByCoords(lat, lng);
-    if (matched) {
-      return {
-        allowed: true,
-        mode: "gps",
-        detectedZone: matched.zone,
-        distanceKm: Math.round(matched.distanceKm * 10) / 10
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      const distMakkah = Math.round(haversineDistanceKm(lat, lng, HOLY_ZONES.Makkah.lat, HOLY_ZONES.Makkah.lng) * 10) / 10;
+      const distMadinah = Math.round(haversineDistanceKm(lat, lng, HOLY_ZONES.Madinah.lat, HOLY_ZONES.Madinah.lng) * 10) / 10;
+      gpsInfo = {
+        lat: Math.round(lat * 10000) / 10000,
+        lng: Math.round(lng * 10000) / 10000,
+        distance_makkah_km: distMakkah,
+        distance_madinah_km: distMadinah
       };
+      const matched = matchHolyZoneByCoords(lat, lng);
+      if (matched) {
+        return {
+          allowed: true,
+          mode: "gps",
+          detectedZone: matched.zone,
+          distanceKm: Math.round(matched.distanceKm * 10) / 10,
+          gpsInfo,
+          ipInfo: null
+        };
+      }
     }
   }
 
   const cfCountry = String(request.cf?.country || "").trim().toUpperCase();
+  const cfCity = String(request.cf?.city || "").trim();
+  const clientIp = String(request.headers.get("CF-Connecting-IP") || "").trim();
+
   if (cfCountry === "SA") {
+    const ipInfo = {
+      ip: clientIp || null,
+      country: "SA",
+      cf_country: "SA",
+      city: cfCity || null,
+      label: buildIpLocationLabel({ clientIp, cfCountry: "SA", cfCity, rdap: null })
+    };
     return {
       allowed: true,
       mode: "geoip_sa",
-      detectedZone: null
+      detectedZone: null,
+      distanceKm: null,
+      gpsInfo,
+      ipInfo
+    };
+  }
+
+  const rdap = clientIp ? await lookupRdapIpCountry(clientIp) : null;
+  if (rdap?.country === "SA") {
+    const ipInfo = {
+      ip: clientIp || null,
+      country: "SA",
+      cf_country: cfCountry || null,
+      city: cfCity || null,
+      rdap_name: rdap.name || null,
+      label: buildIpLocationLabel({ clientIp, cfCountry, cfCity, rdap })
+    };
+    return {
+      allowed: true,
+      mode: "geoip_sa",
+      detectedZone: null,
+      distanceKm: null,
+      gpsInfo,
+      ipInfo
     };
   }
 
@@ -352,13 +478,32 @@ function verifyReaderLocation(request, env, body = null) {
     return {
       allowed: true,
       mode: "local_dev",
-      detectedZone: null
+      detectedZone: null,
+      distanceKm: null,
+      gpsInfo,
+      ipInfo: {
+        ip: clientIp || "127.0.0.1",
+        country: cfCountry || "LOCAL",
+        city: cfCity || "Localhost",
+        label: "Mod Pembangunan Tempatan"
+      }
     };
   }
 
   throw new HttpError(
     403,
-    "Akses bacaan doa terhad kepada pembaca di Tanah Suci (Makkah/Madinah) sahaja. Sila aktifkan GPS dan sambungan data anda."
+    "Akses bacaan doa terhad kepada pembaca di Tanah Suci (Makkah/Madinah) atau melalui IP Arab Saudi sahaja.",
+    {
+      location_info: {
+        ip: clientIp || null,
+        cf_country: cfCountry || null,
+        cf_city: cfCity || null,
+        rdap_country: rdap?.country || null,
+        rdap_name: rdap?.name || null,
+        ip_label: buildIpLocationLabel({ clientIp, cfCountry, cfCity, rdap }),
+        gps_info: gpsInfo
+      }
+    }
   );
 }
 
@@ -501,8 +646,7 @@ async function handleStats(env) {
 
 async function handlePending(request, env) {
   await ensureSchema(env.DB);
-  const locationCheck = verifyReaderLocation(request, env);
-  const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
+  const locationCheck = await verifyReaderLocation(request, env);
   const nowIso = new Date().toISOString();
   const url = new URL(request.url);
   const requestedLocation = url.searchParams.get("location");
@@ -510,6 +654,26 @@ async function handlePending(request, env) {
     requestedLocation && requestedLocation.trim()
       ? normalizePrayerLocation(requestedLocation)
       : locationCheck.detectedZone;
+
+  if (!activeLocation) {
+    return jsonResponse({
+      generated_at: nowIso,
+      prayer_location: null,
+      location_verification: {
+        mode: locationCheck.mode,
+        detected_zone: null,
+        requires_zone_selection: true,
+        distance_km: null,
+        gps_info: locationCheck.gpsInfo || null,
+        ip_info: locationCheck.ipInfo || null
+      },
+      total_pending: 0,
+      limit: DEFAULT_FEED_LIMIT,
+      items: []
+    });
+  }
+
+  const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
 
   let whereSql = "status IN ('pending', 'authorized') AND expires_at > ?";
   const countParams = [nowIso];
@@ -557,7 +721,11 @@ async function handlePending(request, env) {
     prayer_location: activeLocation || null,
     location_verification: {
       mode: locationCheck.mode,
-      detected_zone: locationCheck.detectedZone
+      detected_zone: locationCheck.detectedZone,
+      requires_zone_selection: false,
+      distance_km: locationCheck.distanceKm ?? null,
+      gps_info: locationCheck.gpsInfo || null,
+      ip_info: locationCheck.ipInfo || null
     },
     total_pending: Number(countRow?.total || 0),
     limit: DEFAULT_FEED_LIMIT,
@@ -671,7 +839,7 @@ async function handleSubmit(request, env) {
 async function handleUnlock(request, env) {
   await ensureSchema(env.DB);
   const body = await readJsonBody(request);
-  verifyReaderLocation(request, env, body);
+  await verifyReaderLocation(request, env, body);
   const doaId = String(body.doa_id || "").trim();
   const secretKey = String(body.secret_key || "").trim().toUpperCase();
   if (!secretKey) {
@@ -815,7 +983,10 @@ export default {
         return jsonResponse({ error: "Endpoint tidak ditemui." }, 404);
       } catch (err) {
         if (err instanceof HttpError) {
-          return jsonResponse({ error: err.message }, err.status);
+          const errorBody = err.details
+            ? { error: err.message, ...err.details }
+            : { error: err.message };
+          return jsonResponse(errorBody, err.status);
         }
         return jsonResponse({ error: err.message || "Ralat pelayan dalaman." }, 500);
       }

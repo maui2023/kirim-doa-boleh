@@ -446,19 +446,26 @@ test("Geofencing 100km, Saudi Geo-IP fallback, and Makkah/Madinah zone filtering
   assert.equal(madinahDoa.prayer_location, "Madinah");
   assert.equal(madinahDoa.visibility, "public");
 
-  // 1. No GPS & non-SA country rejected with 403
+  // 1. No GPS & non-SA country rejected with 403 and includes location_info
   const blockedNoLoc = await worker.fetch(
     new Request("https://example.workers.dev/api/pending"),
     env
   );
   assert.equal(blockedNoLoc.status, 403);
+  const blockedBody = await blockedNoLoc.json();
+  assert.ok("location_info" in blockedBody);
 
-  // 2. Malaysia GPS coordinates rejected with 403
-  const blockedMyGps = await worker.fetch(
-    new Request("https://example.workers.dev/api/pending?lat=3.139&lng=101.6869"),
-    env
-  );
+  // 2. Malaysia GPS coordinates rejected with 403 and reports GPS distance info
+  const blockedMyReq = new Request("https://example.workers.dev/api/pending?lat=3.139&lng=101.6869", {
+    headers: { "CF-Connecting-IP": "10.0.0.1" }
+  });
+  Object.defineProperty(blockedMyReq, "cf", { value: { country: "MY", city: "Kuala Lumpur" } });
+  const blockedMyGps = await worker.fetch(blockedMyReq, env);
   assert.equal(blockedMyGps.status, 403);
+  const blockedMyBody = await blockedMyGps.json();
+  assert.equal(blockedMyBody.location_info.cf_country, "MY");
+  assert.equal(blockedMyBody.location_info.cf_city, "Kuala Lumpur");
+  assert.ok(blockedMyBody.location_info.gps_info.distance_makkah_km > 6000);
 
   const blockedUnlock = await worker.fetch(
     new Request("https://example.workers.dev/api/unlock", {
@@ -484,23 +491,66 @@ test("Geofencing 100km, Saudi Geo-IP fallback, and Makkah/Madinah zone filtering
   const madinahFeed = await madinahGpsRes.json();
   assert.equal(madinahFeed.location_verification.mode, "gps");
   assert.equal(madinahFeed.location_verification.detected_zone, "Madinah");
+  assert.equal(madinahFeed.location_verification.requires_zone_selection, false);
   assert.equal(madinahFeed.prayer_location, "Madinah");
   assert.equal(madinahFeed.items.length, 1);
   assert.equal(madinahFeed.items[0].id, madinahDoa.id);
 
-  // 4. Saudi Geo-IP fallback (no GPS) allows access and manual zone selection
+  // 4. Saudi Geo-IP with GPS >100km away prompts Makkah/Madinah zone selection when location is not chosen yet
+  const saPromptReq = new Request("https://example.workers.dev/api/pending?lat=24.7136&lng=46.6753", {
+    headers: { "Content-Type": "application/json" }
+  });
+  Object.defineProperty(saPromptReq, "cf", { value: { country: "SA", city: "Riyadh" } });
+  const saPromptRes = await worker.fetch(saPromptReq, env);
+  assert.equal(saPromptRes.status, 200);
+  const saPromptFeed = await saPromptRes.json();
+  assert.equal(saPromptFeed.location_verification.mode, "geoip_sa");
+  assert.equal(saPromptFeed.location_verification.requires_zone_selection, true);
+  assert.equal(saPromptFeed.prayer_location, null);
+  assert.ok(saPromptFeed.location_verification.gps_info.distance_makkah_km > 100);
+  assert.equal(saPromptFeed.location_verification.ip_info.city, "Riyadh");
+
+  // 4b. Saudi Geo-IP fallback with selected location loads that zone
   const saReq = new Request("https://example.workers.dev/api/pending?location=Makkah", {
     headers: { "Content-Type": "application/json" }
   });
-  Object.defineProperty(saReq, "cf", { value: { country: "SA" } });
+  Object.defineProperty(saReq, "cf", { value: { country: "SA", city: "Riyadh" } });
   const saRes = await worker.fetch(saReq, env);
   assert.equal(saRes.status, 200);
   const saFeed = await saRes.json();
   assert.equal(saFeed.location_verification.mode, "geoip_sa");
   assert.equal(saFeed.location_verification.detected_zone, null);
+  assert.equal(saFeed.location_verification.requires_zone_selection, false);
   assert.equal(saFeed.prayer_location, "Makkah");
   assert.equal(saFeed.items.length, 1);
   assert.equal(saFeed.items[0].id, makkahDoa.id);
+
+  // 4c. Saudi VPN IP (e.g. 146.70.167.70) where Cloudflare cf.country is AE but RIPE RDAP is SA
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("rdap.db.ripe.net/ip/146.70.167.70")) {
+      return new Response(
+        JSON.stringify({ country: "SA", name: "M247-Saudi-Arabia" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  try {
+    const vpnReq = new Request("https://example.workers.dev/api/pending?lat=3.139&lng=101.6869", {
+      headers: { "CF-Connecting-IP": "146.70.167.70" }
+    });
+    Object.defineProperty(vpnReq, "cf", { value: { country: "AE", city: "Dubai" } });
+    const vpnRes = await worker.fetch(vpnReq, env);
+    assert.equal(vpnRes.status, 200);
+    const vpnFeed = await vpnRes.json();
+    assert.equal(vpnFeed.location_verification.mode, "geoip_sa");
+    assert.equal(vpnFeed.location_verification.requires_zone_selection, true);
+    assert.equal(vpnFeed.location_verification.ip_info.country, "SA");
+    assert.equal(vpnFeed.location_verification.ip_info.rdap_name, "M247-Saudi-Arabia");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   // 5. Saudi Geo-IP fallback also allows unlock
   const saUnlockReq = new Request("https://example.workers.dev/api/unlock", {

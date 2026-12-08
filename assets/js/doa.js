@@ -257,6 +257,7 @@ export async function fetchPendingDoaFeed({ location = "", lat = null, lng = nul
   if (!resp.ok) {
     const err = new Error(data.error || `Gagal memuatkan senarai doa (${resp.status}).`);
     err.status = resp.status;
+    err.locationInfo = data.location_info || null;
     throw err;
   }
   return {

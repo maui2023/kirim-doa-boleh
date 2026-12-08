@@ -426,12 +426,20 @@ function getReaderGpsStatus() {
       (position) => {
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
+        const distanceMakkahKm =
+          Math.round(haversineDistanceKm(lat, lng, HOLY_ZONES.Makkah.lat, HOLY_ZONES.Makkah.lng) * 10) /
+          10;
+        const distanceMadinahKm =
+          Math.round(haversineDistanceKm(lat, lng, HOLY_ZONES.Madinah.lat, HOLY_ZONES.Madinah.lng) * 10) /
+          10;
         const matched = matchHolyZone(lat, lng);
         if (matched) {
           resolve({
             ok: true,
             reason: "gps",
             coords: { lat, lng },
+            distanceMakkahKm,
+            distanceMadinahKm,
             detectedZone: matched.zone
           });
         } else {
@@ -439,6 +447,8 @@ function getReaderGpsStatus() {
             ok: false,
             reason: "outside",
             coords: { lat, lng },
+            distanceMakkahKm,
+            distanceMadinahKm,
             message: "Lokasi GPS anda dikesan di luar radius 100 km Tanah Suci (Makkah / Madinah)."
           });
         }
@@ -448,6 +458,8 @@ function getReaderGpsStatus() {
           ok: false,
           reason: "gps_unavailable",
           coords: null,
+          distanceMakkahKm: null,
+          distanceMadinahKm: null,
           message: "Isyarat GPS tidak dapat diakses atau ditolak. Sila aktifkan GPS dan sambungan Data/Wi-Fi untuk mengesahkan keberadaan di Tanah Suci."
         });
       },
@@ -467,7 +479,15 @@ function initReadPage() {
   const errorAlert = document.getElementById("readErrorAlert");
   const locationGateCard = document.getElementById("locationGateCard");
   const locationGateMessage = document.getElementById("locationGateMessage");
+  const detectedLocationBox = document.getElementById("detectedLocationBox");
+  const detectedGpsLine = document.getElementById("detectedGpsLine");
+  const detectedIpLine = document.getElementById("detectedIpLine");
   const retryLocationBtn = document.getElementById("retryLocationBtn");
+  const saudiZoneChoiceCard = document.getElementById("saudiZoneChoiceCard");
+  const saudiDetectedGpsLine = document.getElementById("saudiDetectedGpsLine");
+  const saudiDetectedIpLine = document.getElementById("saudiDetectedIpLine");
+  const chooseMakkahBtn = document.getElementById("chooseMakkahBtn");
+  const chooseMadinahBtn = document.getElementById("chooseMadinahBtn");
   const zoneFilterBar = document.getElementById("zoneFilterBar");
   const zoneStatusBadge = document.getElementById("zoneStatusBadge");
   const readerZoneSelect = document.getElementById("readerZoneSelect");
@@ -607,19 +627,77 @@ function initReadPage() {
     });
   }
 
-  function showLocationGate(message) {
+  function formatGpsSummary(gps, serverGpsInfo = null) {
+    if (gps?.coords && Number.isFinite(gps.coords.lat) && Number.isFinite(gps.coords.lng)) {
+      const latStr = gps.coords.lat.toFixed(4);
+      const lngStr = gps.coords.lng.toFixed(4);
+      const distMakkah = gps.distanceMakkahKm ?? serverGpsInfo?.distance_makkah_km;
+      const distMadinah = gps.distanceMadinahKm ?? serverGpsInfo?.distance_madinah_km;
+      const distPart =
+        Number.isFinite(distMakkah) && Number.isFinite(distMadinah)
+          ? ` (${distMakkah} km dari Masjidil Haram / ${distMadinah} km dari Masjid Nabawi)`
+          : "";
+      return `Lokasi GPS: ${latStr}, ${lngStr}${distPart}`;
+    }
+    return "Lokasi GPS: Tidak tersedia atau akses GPS ditolak pada pelayar.";
+  }
+
+  function formatIpSummary(ipInfo) {
+    if (!ipInfo) {
+      return "Lokasi IP: Tidak dapat dikesan.";
+    }
+    if (ipInfo.ip_label) {
+      return `Lokasi IP: ${ipInfo.ip_label}`;
+    }
+    if (ipInfo.label) {
+      return `Lokasi IP: ${ipInfo.label}`;
+    }
+    const parts = [ipInfo.city, ipInfo.country || ipInfo.cf_country, ipInfo.ip].filter(Boolean);
+    return parts.length ? `Lokasi IP: ${parts.join(" • ")}` : "Lokasi IP: Tidak dapat dikesan.";
+  }
+
+  function showLocationGate(message, gps = null, locationInfo = null) {
     pendingItems = [];
     activeDoaId = null;
     pendingListSection?.classList.add("d-none");
     pendingCard?.classList.add("d-none");
     emptyState?.classList.add("d-none");
     zoneFilterBar?.classList.add("d-none");
+    saudiZoneChoiceCard?.classList.add("d-none");
     locationGateCard?.classList.remove("d-none");
     if (locationGateMessage && message) {
       locationGateMessage.textContent = message;
     }
+    if (detectedLocationBox && detectedGpsLine && detectedIpLine) {
+      detectedGpsLine.textContent = formatGpsSummary(gps, locationInfo?.gps_info || null);
+      detectedIpLine.textContent = formatIpSummary(locationInfo);
+      detectedLocationBox.classList.remove("d-none");
+    }
     if (countLabel) {
       countLabel.textContent = "Pengesahan lokasi Tanah Suci diperlukan";
+    }
+    if (feedMetaLabel) {
+      feedMetaLabel.textContent = "";
+    }
+  }
+
+  function showSaudiZoneChoice(gps, verification) {
+    pendingItems = [];
+    activeDoaId = null;
+    pendingListSection?.classList.add("d-none");
+    pendingCard?.classList.add("d-none");
+    emptyState?.classList.add("d-none");
+    zoneFilterBar?.classList.add("d-none");
+    locationGateCard?.classList.add("d-none");
+    saudiZoneChoiceCard?.classList.remove("d-none");
+    if (saudiDetectedGpsLine) {
+      saudiDetectedGpsLine.textContent = formatGpsSummary(gps, verification?.gps_info || null);
+    }
+    if (saudiDetectedIpLine) {
+      saudiDetectedIpLine.textContent = formatIpSummary(verification?.ip_info || { label: "Arab Saudi (SA)" });
+    }
+    if (countLabel) {
+      countLabel.textContent = "IP Arab Saudi dikesan — sila pilih Makkah atau Madinah";
     }
     if (feedMetaLabel) {
       feedMetaLabel.textContent = "";
@@ -630,6 +708,7 @@ function initReadPage() {
     getUnlockedModal()?.hide();
     errorAlert?.classList.add("d-none");
     locationGateCard?.classList.add("d-none");
+    saudiZoneChoiceCard?.classList.add("d-none");
     activeSecretKey = null;
     if (countLabel) {
       countLabel.textContent = "Mengesahkan lokasi Tanah Suci...";
@@ -638,7 +717,7 @@ function initReadPage() {
     const gps = await getReaderGpsStatus();
     if (gps.reason === "offline") {
       activeCoords = null;
-      showLocationGate(gps.message);
+      showLocationGate(gps.message, gps, null);
       return;
     }
 
@@ -651,6 +730,12 @@ function initReadPage() {
         lat: activeCoords?.lat ?? null,
         lng: activeCoords?.lng ?? null
       });
+
+      if (feed.location_verification?.requires_zone_selection && !requestedZone) {
+        showSaudiZoneChoice(gps, feed.location_verification);
+        return;
+      }
+
       pendingItems = feed.items;
 
       const verificationMode = feed.location_verification?.mode || "gps";
@@ -665,9 +750,13 @@ function initReadPage() {
       }
       if (zoneStatusBadge) {
         if (verificationMode === "gps") {
-          zoneStatusBadge.textContent = `GPS Disahkan (${resolvedZone})`;
+          const dist = feed.location_verification?.distance_km;
+          zoneStatusBadge.textContent = Number.isFinite(dist)
+            ? `GPS Disahkan (${resolvedZone} • ${dist} km)`
+            : `GPS Disahkan (${resolvedZone})`;
         } else if (verificationMode === "geoip_sa") {
-          zoneStatusBadge.textContent = "Geo-IP Arab Saudi (Pilih Zon)";
+          const ipLabel = feed.location_verification?.ip_info?.city || "Arab Saudi";
+          zoneStatusBadge.textContent = `IP ${ipLabel} • Zon:`;
         } else {
           zoneStatusBadge.textContent = "Zon Bacaan:";
         }
@@ -705,9 +794,11 @@ function initReadPage() {
     } catch (err) {
       if (err.status === 403) {
         showLocationGate(
-          gps.message ||
-            err.message ||
-            "Akses terhad kepada pembaca di Tanah Suci (Makkah / Madinah) sahaja."
+          err.message ||
+            gps.message ||
+            "Akses terhad kepada pembaca di Tanah Suci (Makkah / Madinah) atau IP Arab Saudi sahaja.",
+          gps,
+          err.locationInfo || null
         );
         return;
       }
@@ -716,6 +807,7 @@ function initReadPage() {
       pendingListSection?.classList.add("d-none");
       pendingCard?.classList.add("d-none");
       zoneFilterBar?.classList.add("d-none");
+      saudiZoneChoiceCard?.classList.add("d-none");
       emptyState.classList.add("d-none");
       if (countLabel) {
         countLabel.textContent = "Gagal memuatkan data";
@@ -729,6 +821,14 @@ function initReadPage() {
 
   refreshBtn?.addEventListener("click", loadPending);
   retryLocationBtn?.addEventListener("click", loadPending);
+  chooseMakkahBtn?.addEventListener("click", () => {
+    selectedZoneOverride = "Makkah";
+    loadPending();
+  });
+  chooseMadinahBtn?.addEventListener("click", () => {
+    selectedZoneOverride = "Madinah";
+    loadPending();
+  });
   readerZoneSelect?.addEventListener("change", () => {
     selectedZoneOverride = readerZoneSelect.value || "Makkah";
     loadPending();

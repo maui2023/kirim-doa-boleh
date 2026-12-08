@@ -40,12 +40,40 @@
     <section id="locationGateCard" class="krd-card text-center border-warning d-none" aria-label="Pengesahan Lokasi Tanah Suci">
       <i class="bi bi-geo-alt-fill fs-1 text-warning"></i>
       <h2 class="h6 fw-bold mt-2">Pengesahan Lokasi Tanah Suci Diperlukan</h2>
-      <p id="locationGateMessage" class="small text-secondary mb-3">
-        Senarai doa hanya dibuka kepada pembaca yang berada di Tanah Suci (Makkah atau Madinah). Sila aktifkan <strong>GPS</strong> dan <strong>sambungan Data/Wi-Fi</strong> anda untuk pengesahan lokasi.
+      <p id="locationGateMessage" class="small text-secondary mb-2">
+        Senarai doa hanya dibuka kepada pembaca yang berada di Tanah Suci (Makkah atau Madinah) atau rangkaian Arab Saudi.
       </p>
+      <div id="detectedLocationBox" class="p-2 rounded-3 bg-light border small text-start mb-3 d-none">
+        <div id="detectedGpsLine" class="mb-1"></div>
+        <div id="detectedIpLine"></div>
+      </div>
       <button id="retryLocationBtn" type="button" class="btn btn-krd-primary px-4">
-        <i class="bi bi-crosshair me-1"></i> Sahkan Lokasi GPS
+        <i class="bi bi-crosshair me-1"></i> Sahkan Semula Lokasi
       </button>
+    </section>
+
+    <section id="saudiZoneChoiceCard" class="krd-card text-center border-success d-none" aria-label="Pilih Lokasi Tanah Suci">
+      <i class="bi bi-compass fs-1 text-success"></i>
+      <h2 class="h6 fw-bold mt-2">IP Arab Saudi Dikesan — Pilih Lokasi Bacaan</h2>
+      <p class="small text-secondary mb-2">
+        Lokasi anda berada lebih 100 km dari Masjidil Haram dan Masjid Nabawi. Sila pilih lokasi bacaan doa anda:
+      </p>
+      <div id="saudiDetectedLocationBox" class="p-2 rounded-3 bg-light border small text-start mb-3">
+        <div id="saudiDetectedGpsLine" class="mb-1"></div>
+        <div id="saudiDetectedIpLine"></div>
+      </div>
+      <div class="row g-2">
+        <div class="col-6">
+          <button id="chooseMakkahBtn" type="button" class="btn btn-krd-primary w-100 py-2">
+            <i class="bi bi-geo-alt-fill me-1"></i> Makkah<br><small class="fw-normal opacity-75">Masjidil Haram</small>
+          </button>
+        </div>
+        <div class="col-6">
+          <button id="chooseMadinahBtn" type="button" class="btn btn-krd-outline w-100 py-2">
+            <i class="bi bi-geo-alt-fill me-1"></i> Madinah<br><small class="fw-normal opacity-75">Masjid Nabawi</small>
+          </button>
+        </div>
+      </div>
     </section>
 
     <section id="zoneFilterBar" class="krd-card py-2 px-3 d-none" aria-label="Pilihan Zon Bacaan">
