@@ -77,9 +77,7 @@ function initSubmitPage() {
   const socialSharePanel = document.getElementById("socialSharePanel");
   const socialShareHint = document.getElementById("socialShareHint");
   const shareWhatsappBtn = document.getElementById("shareWhatsappBtn");
-  const shareFacebookBtn = document.getElementById("shareFacebookBtn");
-  const shareXBtn = document.getElementById("shareXBtn");
-  const shareTelegramBtn = document.getElementById("shareTelegramBtn");
+  const shareThreadsBtn = document.getElementById("shareThreadsBtn");
   const copyShareTextBtn = document.getElementById("copyShareTextBtn");
   const shareNativeBtn = document.getElementById("shareNativeBtn");
   const statusBannerEl = document.getElementById("connectionStatusBanner");
@@ -165,46 +163,32 @@ function initSubmitPage() {
   const confirmModal = confirmModalEl ? new window.bootstrap.Modal(confirmModalEl) : null;
 
   function buildShareText({ secretKey, prayerLocation, visibility }) {
-    const origin =
+    const appUrl =
       window.location.origin && window.location.origin !== "null"
-        ? window.location.origin
-        : "https://kirim-doa-boleh.mauisabily.workers.dev";
-    const appUrl = `${origin}/`;
-    const placeLabel =
-      prayerLocation === "Madinah" ? "Madinah (Masjid Nabawi)" : "Makkah (Masjidil Haram)";
+        ? new URL("../", window.location.href).href
+        : "https://kirim-doa-boleh.mauisabily.workers.dev/";
+    const placeLabel = prayerLocation === "Madinah" ? "Madinah" : "Makkah";
 
     if (visibility === "public") {
       return {
         appUrl,
-        text:
-          `Assalamualaikum, saya baru sahaja menitipkan doa untuk dibacakan di ${placeLabel} melalui Kirim Doa Boleh.\n\n` +
-          `Secret Key: ${secretKey}\n\n` +
-          `Jika anda berada di Tanah Suci dan sudi membacakannya, sila buka di sini:\n${appUrl}`
+        text: `Assalamualaikum, jom bantu bacakan doa saya di ${placeLabel}. Secret Key: ${secretKey} Buka di: ${appUrl}`
       };
     }
 
     return {
       appUrl,
-      text:
-        "Assalamualaikum, saya baru sahaja menitipkan doa melalui Kirim Doa Boleh.\n\n" +
-        "Jika anda atau kenalan berada di Tanah Suci (Makkah / Madinah), jom bantu bacakan doa kiriman sahabat di sini:\n" +
-        appUrl
+      text: `Assalamualaikum, jom bantu bacakan doa kiriman sahabat di Tanah Suci. Buka di: ${appUrl}`
     };
   }
 
   function configureSocialSharePanel(shareInfo) {
-    const { appUrl, text } = buildShareText(shareInfo);
+    const { text } = buildShareText(shareInfo);
     if (shareWhatsappBtn) {
-      shareWhatsappBtn.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+      shareWhatsappBtn.href = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     }
-    if (shareFacebookBtn) {
-      shareFacebookBtn.href = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(appUrl)}&quote=${encodeURIComponent(text)}`;
-    }
-    if (shareXBtn) {
-      shareXBtn.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
-    }
-    if (shareTelegramBtn) {
-      shareTelegramBtn.href = `https://t.me/share/url?url=${encodeURIComponent(appUrl)}&text=${encodeURIComponent(text)}`;
+    if (shareThreadsBtn) {
+      shareThreadsBtn.href = `https://www.threads.net/intent/post?text=${encodeURIComponent(text)}`;
     }
     if (shareNativeBtn) {
       shareNativeBtn.classList.toggle("d-none", typeof navigator.share !== "function");
@@ -381,12 +365,11 @@ function initSubmitPage() {
     if (!lastSubmissionShareInfo || typeof navigator.share !== "function") {
       return;
     }
-    const { appUrl, text } = buildShareText(lastSubmissionShareInfo);
+    const { text } = buildShareText(lastSubmissionShareInfo);
     try {
       await navigator.share({
         title: "Kirim Doa Boleh",
-        text,
-        url: appUrl
+        text
       });
     } catch {
       // User cancelled native share sheet.
