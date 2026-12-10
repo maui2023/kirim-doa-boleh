@@ -875,7 +875,7 @@ async function handleSubmit(request, env) {
     visibility,
     created_at: createdAt
   };
-  if (generatedSecretKey) {
+  if (generatedSecretKey && visibility !== "public") {
     responsePayload.secret_key = generatedSecretKey;
   }
   return jsonResponse(responsePayload);

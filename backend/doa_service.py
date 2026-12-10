@@ -229,7 +229,7 @@ def submit_doa(
         "visibility": resolved_visibility,
         "created_at": now_iso,
     }
-    if returned_secret_key:
+    if returned_secret_key and resolved_visibility != "public":
         result["secret_key"] = returned_secret_key
     return result
 

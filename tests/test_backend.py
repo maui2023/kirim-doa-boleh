@@ -366,8 +366,10 @@ class DatabaseAndServiceTests(unittest.TestCase):
             )
             self.assertEqual(d_makkah["prayer_location"], "Makkah")
             self.assertEqual(d_makkah["visibility"], "private")
+            self.assertIn("secret_key", d_makkah)
             self.assertEqual(d_madinah["prayer_location"], "Madinah")
             self.assertEqual(d_madinah["visibility"], "public")
+            self.assertNotIn("secret_key", d_madinah)
 
             with self.assertRaises(ValidationError):
                 submit_doa(

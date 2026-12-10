@@ -1,4 +1,4 @@
-const CACHE_NAME = "kirim-doa-public-v13";
+const CACHE_NAME = "kirim-doa-public-v14";
 
 // Only public static assets, templates, and Amalan Harian are cached.
 // NEVER cache Secret Keys, private user records, decrypted doa, or /api/* responses.
@@ -110,19 +110,18 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          const clean = stripRedirectFlag(response);
-          if (clean && clean.ok && clean.type === "basic") {
-            const copy = clean.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return clean;
-        })
-        .catch(() => (cached ? stripRedirectFlag(cached) : Response.error()));
-
-      return cached ? stripRedirectFlag(cached) : networkFetch;
-    })
+    fetch(request)
+      .then((response) => {
+        const clean = stripRedirectFlag(response);
+        if (clean && clean.ok && clean.type === "basic") {
+          const copy = clean.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return clean;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        return cached ? stripRedirectFlag(cached) : Response.error();
+      })
   );
 });

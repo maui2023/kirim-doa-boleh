@@ -67,6 +67,7 @@ function initSubmitPage() {
   const nameInput = document.getElementById("senderName");
   const phoneInput = document.getElementById("senderPhone");
   const confirmModalEl = document.getElementById("confirmSubmitModal");
+  const confirmSubmitMessage = document.getElementById("confirmSubmitMessage");
   const confirmBtn = document.getElementById("confirmSubmitBtn");
   const summaryEl = document.getElementById("confirmSummary");
   const resultCard = document.getElementById("secretKeyResultCard");
@@ -177,7 +178,7 @@ function initSubmitPage() {
     if (visibility === "public") {
       return {
         appUrl: publicReadUrl,
-        text: `Assalamualaikum, jom bantu bacakan doa saya di ${placeLabel}. Boleh buka terus tanpa key di: ${publicReadUrl} (Secret Key: ${secretKey})`
+        text: `Assalamualaikum, jom bantu bacakan doa saya di ${placeLabel}. Boleh buka terus tanpa key di: ${publicReadUrl}`
       };
     }
 
@@ -254,6 +255,12 @@ function initSubmitPage() {
       doaContent: contentInput.value.trim()
     };
 
+    if (confirmSubmitMessage) {
+      confirmSubmitMessage.innerHTML =
+        selectedVisibility === "public"
+          ? "Adakah anda pasti ingin menghantar doa terbuka ini? Pembaca di Tanah Suci boleh terus membuka dan membacakan doa ini <strong>tanpa memerlukan Secret Key</strong>."
+          : "Adakah anda pasti ingin menghantar dan menyimpan doa ini? Anda akan menerima satu <strong>Secret Key</strong> unik selepas pengesahan.";
+    }
     if (summaryEl) {
       const modLabel = selectedVisibility === "public" ? "Terbuka" : "Private";
       summaryEl.textContent = `Lokasi: ${selectedLocation} • Mod: ${modLabel} • Kategori: ${pendingPayload.category} • Panjang doa: ${pendingPayload.doaContent.length} aksara`;
@@ -275,24 +282,28 @@ function initSubmitPage() {
       confirmModal?.hide();
       form.reset();
       updateCharCount();
-      secretKeyDisplay.textContent = result.secretKey;
+      secretKeyDisplay.textContent = result.secretKey || "";
 
       if (shareCountdownTimer) {
         clearInterval(shareCountdownTimer);
         shareCountdownTimer = null;
       }
       lastSubmissionShareInfo = {
-        secretKey: result.secretKey,
+        secretKey: result.secretKey || "",
         prayerLocation: result.prayerLocation || pendingPayload.prayerLocation || "Makkah",
         visibility: result.visibility || pendingPayload.visibility || "private"
       };
       configureSocialSharePanel(lastSubmissionShareInfo);
 
       if (lastSubmissionShareInfo.visibility === "public") {
+        secretKeyDisplay?.classList.add("d-none");
+        copyKeyBtn?.classList.add("d-none");
         privateKeyNotice?.classList.add("d-none");
         shareCountdownText?.classList.add("d-none");
         socialSharePanel?.classList.remove("d-none");
       } else {
+        secretKeyDisplay?.classList.remove("d-none");
+        copyKeyBtn?.classList.remove("d-none");
         privateKeyNotice?.classList.remove("d-none");
         shareCountdownText?.classList.add("d-none");
         socialSharePanel?.classList.add("d-none");
@@ -500,7 +511,6 @@ function initReadPage() {
   const visibilityFilterGroup = document.getElementById("visibilityFilterGroup");
   const publicCountBadge = document.getElementById("publicCountBadge");
   const quickPublicDoaBtn = document.getElementById("quickPublicDoaBtn");
-  const stickyPublicBtn = document.getElementById("stickyPublicBtn");
   const refreshBtn = document.getElementById("refreshPendingBtn");
   const emptyState = document.getElementById("noPendingDoaCard");
   const emptyStateTitle = document.getElementById("emptyStateTitle");
@@ -557,12 +567,6 @@ function initReadPage() {
         ? '<i class="bi bi-list-ul me-1"></i> Semua Doa'
         : '<i class="bi bi-globe2 me-1"></i> Doa Public';
     }
-    if (stickyPublicBtn) {
-      const isPublicActive = selectedVisibility === "public";
-      stickyPublicBtn.classList.toggle("btn-success", isPublicActive);
-      stickyPublicBtn.classList.toggle("btn-krd-secondary", !isPublicActive);
-      stickyPublicBtn.setAttribute("aria-pressed", isPublicActive ? "true" : "false");
-    }
   }
 
   function showUnlockedModal(unlocked, { isPublic = false } = {}) {
@@ -602,7 +606,8 @@ function initReadPage() {
     }
 
     activeDoaId = pending.id;
-    if (pending.visibility !== "public" || focusInput) {
+    const needsKey = pending.visibility !== "public" || pending.can_open_without_key === false;
+    if (needsKey || focusInput) {
       pendingCard?.classList.remove("d-none");
     }
     highlightActiveQueueItem();
@@ -615,6 +620,7 @@ function initReadPage() {
   function createQueueItemElement(item, index) {
     const visNorm = String(item.visibility || "").trim().toLowerCase();
     const isPublic = visNorm === "public" || visNorm === "terbuka";
+    const canOpenWithoutKey = isPublic && item.can_open_without_key !== false;
     const card = document.createElement("article");
     card.className = "doa-queue-item";
     card.setAttribute("data-doa-id", item.id);
@@ -638,6 +644,13 @@ function initReadPage() {
     visIcon.className = isPublic ? "bi bi-globe2 me-1" : "bi bi-lock-fill me-1";
     visEl.append(visIcon, document.createTextNode(isPublic ? "Public" : "Private"));
     badgesWrap.append(visEl);
+
+    if (isPublic && !canOpenWithoutKey) {
+      const legacyKeyEl = document.createElement("span");
+      legacyKeyEl.className = "badge rounded-pill text-bg-warning";
+      legacyKeyEl.textContent = "Perlu Key";
+      badgesWrap.append(legacyKeyEl);
+    }
 
     if (item.status === "authorized") {
       const statusEl = document.createElement("span");
@@ -673,7 +686,7 @@ function initReadPage() {
     const actionsRow = document.createElement("div");
     actionsRow.className = "d-flex";
 
-    if (isPublic) {
+    if (canOpenWithoutKey) {
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className =
@@ -724,7 +737,7 @@ function initReadPage() {
       waLink.append(waIcon, waLabel);
       waLink.addEventListener("click", (event) => {
         event.stopPropagation();
-        selectPendingDoa(item);
+        selectPendingDoa(item, { focusInput: isPublic && !canOpenWithoutKey });
       });
 
       actionsRow.append(waLink);
@@ -939,7 +952,7 @@ function initReadPage() {
         );
         emptyShowAllBtn?.classList.toggle("d-none", selectedVisibility === "all");
         pendingListSection?.classList.add("d-none");
-        pendingCard?.classList.remove("d-none");
+        pendingCard?.classList.toggle("d-none", selectedVisibility === "public");
         emptyState.classList.remove("d-none");
         return;
       }
@@ -953,8 +966,11 @@ function initReadPage() {
               : "doa menunggu";
         countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} ${typeLabel} (${zoneDisplayLabel})`;
       }
+      const shouldShowKeyPanel =
+        selectedVisibility !== "public" ||
+        pendingItems.some((item) => item.visibility !== "public" || item.can_open_without_key === false);
       emptyState.classList.add("d-none");
-      pendingCard?.classList.remove("d-none");
+      pendingCard?.classList.toggle("d-none", !shouldShowKeyPanel);
       pendingListSection?.classList.remove("d-none");
       renderPendingList();
 
@@ -1010,10 +1026,6 @@ function initReadPage() {
     loadPending();
   });
   quickPublicDoaBtn?.addEventListener("click", () => {
-    selectedVisibility = selectedVisibility === "public" ? "all" : "public";
-    loadPending();
-  });
-  stickyPublicBtn?.addEventListener("click", () => {
     selectedVisibility = selectedVisibility === "public" ? "all" : "public";
     loadPending();
   });

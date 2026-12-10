@@ -432,26 +432,27 @@ export async function submitDoa({
   }
 
   const doaId = generateUuid();
-  const secretKey = generateSecretKey();
-  const keyHash = await sha256Hex(secretKey);
-  const payloadEncrypted = await encryptDoaPayload(name, content, secretKey, doaId);
   const isPublic = resolvedVisibility === "public";
+  const secretKey = isPublic ? "" : generateSecretKey();
+  const requestBody = {
+    id: doaId,
+    sender_name: isPublic ? name : "[Tersulit]",
+    sender_phone: phoneCheck.normalized,
+    category: cat,
+    prayer_location: resolvedLocation,
+    visibility: resolvedVisibility,
+    doa_content: isPublic ? content : "[Tersulit]"
+  };
+  if (!isPublic) {
+    requestBody.key_hash = await sha256Hex(secretKey);
+    requestBody.payload_encrypted = await encryptDoaPayload(name, content, secretKey, doaId);
+  }
 
   const url = await apiUrl("/submit");
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: doaId,
-      sender_name: isPublic ? name : "[Tersulit]",
-      sender_phone: phoneCheck.normalized,
-      category: cat,
-      prayer_location: resolvedLocation,
-      visibility: resolvedVisibility,
-      doa_content: isPublic ? content : "[Tersulit]",
-      key_hash: keyHash,
-      payload_encrypted: payloadEncrypted
-    })
+    body: JSON.stringify(requestBody)
   });
 
   const body = await resp.json().catch(() => ({}));

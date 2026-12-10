@@ -608,6 +608,9 @@ test("Public doas can be filtered, opened without key, and completed without key
     visibility: "public",
     doaContent: "Doa terbuka di Madinah untuk dibaca tanpa key."
   });
+  assert.match(privDoa.secretKey, /^KRD-/);
+  assert.equal(pubMakkah.secretKey, "");
+  assert.equal(pubMadinah.secretKey, "");
 
   const makkahCoords = { lat: 21.4225, lng: 39.8262 };
 
