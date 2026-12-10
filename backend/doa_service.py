@@ -35,6 +35,7 @@ MAX_DOA_LENGTH = 2000
 DEFAULT_RETENTION_DAYS = 90
 DEFAULT_FEED_PATH = Path("data/pending-doa.json")
 DEFAULT_FEED_LIMIT = 5
+DEFAULT_PUBLIC_FEED_LIMIT = 100
 VALID_STATUSES = ("pending", "authorized", "completed")
 VALID_PRAYER_LOCATIONS = ("Makkah", "Madinah")
 VALID_VISIBILITIES = ("private", "public")
@@ -94,6 +95,18 @@ def normalize_visibility(visibility: str | None) -> str:
     if cleaned in ("public", "terbuka"):
         return "public"
     raise ValidationError("Mod privasi tidak sah. Pilih private atau public.")
+
+
+def normalize_visibility_filter(visibility: str | None) -> str | None:
+    """Validate and normalize visibility filter ('all'/'semua'/empty -> None, 'public', 'private')."""
+    cleaned = (visibility or "").strip().lower()
+    if not cleaned or cleaned in ("all", "semua"):
+        return None
+    if cleaned in ("public", "terbuka"):
+        return "public"
+    if cleaned == "private":
+        return "private"
+    raise ValidationError("Penapis mod privasi tidak sah. Pilih all, public, atau private.")
 
 
 def validate_doa_submission(
@@ -250,20 +263,39 @@ def list_pending_doa_feed(
     key: bytes,
     limit: int = DEFAULT_FEED_LIMIT,
     prayer_location: str | None = None,
+    visibility: str | None = None,
 ) -> dict[str, Any]:
     """Build sanitized public queue feed (up to limit pending records) from encrypted DB."""
     now = _utc_now()
     now_iso = _iso(now)
-    resolved_location = (
-        normalize_prayer_location(prayer_location)
-        if prayer_location is not None and str(prayer_location).strip()
-        else None
-    )
-    where_sql = "status = 'pending' AND expires_at > ?"
-    params: list[Any] = [now_iso]
+    raw_location = (prayer_location or "").strip() if prayer_location is not None else ""
+    if raw_location.lower() in ("all", "semua"):
+        resolved_location = None
+    elif raw_location:
+        resolved_location = normalize_prayer_location(raw_location)
+    else:
+        resolved_location = None
+
+    resolved_visibility = normalize_visibility_filter(visibility)
+
+    base_where_sql = "status = 'pending' AND expires_at > ?"
+    base_params: list[Any] = [now_iso]
     if resolved_location is not None:
-        where_sql += " AND prayer_location = ?"
-        params.append(resolved_location)
+        base_where_sql += " AND prayer_location = ?"
+        base_params.append(resolved_location)
+
+    public_pending_count = int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM doa WHERE {base_where_sql} AND visibility = 'public'",
+            tuple(base_params),
+        ).fetchone()[0]
+    )
+
+    where_sql = base_where_sql
+    params = list(base_params)
+    if resolved_visibility is not None:
+        where_sql += " AND visibility = ?"
+        params.append(resolved_visibility)
 
     total_pending = int(
         conn.execute(
@@ -273,8 +305,8 @@ def list_pending_doa_feed(
     )
     rows = conn.execute(
         f"""
-        SELECT id, sender_phone_encrypted, category, prayer_location, visibility,
-               payload_encrypted, status, created_at
+        SELECT id, sender_name, sender_phone_encrypted, category, prayer_location, visibility,
+               doa_content, payload_encrypted, status, created_at
         FROM doa
         WHERE {where_sql}
         ORDER BY created_at ASC
@@ -289,12 +321,21 @@ def list_pending_doa_feed(
             row["sender_phone_encrypted"], key, aad=row["id"].encode("utf-8")
         )
         row_location = row["prayer_location"] or "Makkah"
+        row_visibility = row["visibility"] or "private"
+        can_open_without_key = (
+            row_visibility == "public"
+            and bool(row["sender_name"])
+            and row["sender_name"] != "[Tersulit]"
+            and bool(row["doa_content"])
+            and row["doa_content"] != "[Tersulit]"
+        )
         items.append(
             {
                 "id": row["id"],
                 "category": row["category"],
                 "prayer_location": row_location,
-                "visibility": row["visibility"] or "private",
+                "visibility": row_visibility,
+                "can_open_without_key": can_open_without_key,
                 "status": row["status"],
                 "created_at": row["created_at"],
                 "sender_phone_display": format_phone_display(phone),
@@ -305,8 +346,10 @@ def list_pending_doa_feed(
 
     return {
         "generated_at": _iso(now),
-        "prayer_location": resolved_location,
+        "prayer_location": "all" if raw_location.lower() in ("all", "semua") else resolved_location,
+        "visibility_filter": resolved_visibility or "all",
         "total_pending": total_pending,
+        "public_pending_count": public_pending_count,
         "limit": max(1, limit),
         "items": items,
     }
@@ -381,12 +424,12 @@ def request_pending_doa(
 def unlock_doa(
     conn: sqlite3.Connection,
     doa_id: str,
-    secret_key: str,
+    secret_key: str = "",
 ) -> dict[str, str]:
-    """Verify Secret Key hash, mark doa as authorized, and return prayer content."""
+    """Verify Secret Key hash (or allow public doa without key), mark authorized, and return content."""
     row = conn.execute(
         """
-        SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted,
+        SELECT id, sender_name, category, prayer_location, visibility, doa_content, payload_encrypted,
                key_hash, status, expires_at
         FROM doa
         WHERE id = ?
@@ -399,13 +442,26 @@ def unlock_doa(
         raise AuthorizationError("Doa ini telah selesai dibaca.")
     if row["expires_at"] <= _iso(_utc_now()):
         raise AuthorizationError("Rekod doa ini telah tamat tempoh.")
-    if not verify_secret_key(secret_key, row["key_hash"]):
+
+    cleaned_key = (secret_key or "").strip()
+    row_visibility = row["visibility"] or "private"
+    if not cleaned_key:
+        if row_visibility != "public":
+            raise AuthorizationError("Secret Key wajib diisi untuk membuka doa private.")
+        if (
+            not row["sender_name"]
+            or row["sender_name"] == "[Tersulit]"
+            or not row["doa_content"]
+            or row["doa_content"] == "[Tersulit]"
+        ):
+            raise AuthorizationError("Doa terbuka ini memerlukan Secret Key daripada pos pengirim.")
+    elif not verify_secret_key(cleaned_key, row["key_hash"]):
         raise AuthorizationError("Secret Key tidak sah.")
 
     sender_name = row["sender_name"]
     doa_content = row["doa_content"]
-    if row["payload_encrypted"] and (sender_name == "[Tersulit]" or doa_content == "[Tersulit]"):
-        decrypted_payload = decrypt_doa_payload(row["payload_encrypted"], secret_key, row["id"])
+    if cleaned_key and row["payload_encrypted"] and (sender_name == "[Tersulit]" or doa_content == "[Tersulit]"):
+        decrypted_payload = decrypt_doa_payload(row["payload_encrypted"], cleaned_key, row["id"])
         sender_name = decrypted_payload["sender_name"] or sender_name
         doa_content = decrypted_payload["doa_content"] or doa_content
 
@@ -423,6 +479,7 @@ def unlock_doa(
         "sender_name": sender_name,
         "category": row["category"],
         "prayer_location": row["prayer_location"] or "Makkah",
+        "visibility": row_visibility,
         "doa_content": doa_content,
         "status": "authorized",
         "authorized_at": now_iso,
@@ -432,16 +489,18 @@ def unlock_doa(
 def complete_doa(
     conn: sqlite3.Connection,
     doa_id: str,
-    secret_key: str,
+    secret_key: str = "",
 ) -> dict[str, str]:
-    """Mark a doa as completed after verifying Secret Key."""
+    """Mark a doa as completed after verifying Secret Key (or directly for public doa)."""
     row = conn.execute(
-        "SELECT id, key_hash, status, read_at FROM doa WHERE id = ?",
+        "SELECT id, visibility, key_hash, status, read_at FROM doa WHERE id = ?",
         (doa_id.strip(),),
     ).fetchone()
     if row is None:
         raise DoaNotFoundError("Rekod doa tidak ditemui.")
-    if not verify_secret_key(secret_key, row["key_hash"]):
+    cleaned_key = (secret_key or "").strip()
+    is_public_without_key = (row["visibility"] or "private") == "public" and not cleaned_key
+    if not is_public_without_key and not verify_secret_key(cleaned_key, row["key_hash"]):
         raise AuthorizationError("Secret Key tidak sah.")
 
     now_iso = _iso(_utc_now())

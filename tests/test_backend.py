@@ -388,6 +388,30 @@ class DatabaseAndServiceTests(unittest.TestCase):
             self.assertEqual(madinah_feed["total_pending"], 1)
             self.assertEqual(madinah_feed["items"][0]["id"], d_madinah["id"])
             self.assertIn("Masjid%20Nabawi", madinah_feed["items"][0]["whatsapp_url"])
+            self.assertTrue(madinah_feed["items"][0]["can_open_without_key"])
+
+            # Filter visibility='public' across all locations
+            all_public = list_pending_doa_feed(
+                conn, key, prayer_location="all", visibility="public"
+            )
+            self.assertEqual(all_public["total_pending"], 1)
+            self.assertEqual(all_public["public_pending_count"], 1)
+            self.assertEqual(all_public["items"][0]["id"], d_madinah["id"])
+
+            # Private doa still requires Secret Key
+            with self.assertRaises(AuthorizationError):
+                unlock_doa(conn, d_makkah["id"], "")
+            with self.assertRaises(AuthorizationError):
+                complete_doa(conn, d_makkah["id"], "")
+
+            # Public doa opens and completes without Secret Key
+            unlocked_public = unlock_doa(conn, d_madinah["id"], "")
+            self.assertEqual(unlocked_public["sender_name"], "Hakim")
+            self.assertEqual(unlocked_public["doa_content"], "Doa di Madinah.")
+            self.assertEqual(unlocked_public["visibility"], "public")
+
+            completed_public = complete_doa(conn, d_madinah["id"], "")
+            self.assertEqual(completed_public["status"], "completed")
 
 
 if __name__ == "__main__":

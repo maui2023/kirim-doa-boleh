@@ -30,9 +30,14 @@
         <span id="pendingCountLabel" class="small fw-semibold text-secondary d-block">Memuatkan senarai doa...</span>
         <span id="feedMetaLabel" class="small text-muted"></span>
       </div>
-      <button id="refreshPendingBtn" type="button" class="btn btn-sm btn-krd-outline px-3">
-        <i class="bi bi-arrow-clockwise me-1"></i> Muat Semula
-      </button>
+      <div class="d-flex align-items-center gap-2">
+        <button id="quickPublicDoaBtn" type="button" class="btn btn-sm btn-krd-primary px-3">
+          <i class="bi bi-globe2 me-1"></i> Doa Public
+        </button>
+        <button id="refreshPendingBtn" type="button" class="btn btn-sm btn-krd-outline px-3">
+          <i class="bi bi-arrow-clockwise me-1"></i> Muat Semula
+        </button>
+      </div>
     </div>
 
     <div id="readErrorAlert" class="alert alert-danger small d-none" role="alert"></div>
@@ -73,6 +78,11 @@
             <i class="bi bi-geo-alt-fill me-1"></i> Madinah<br><small class="fw-normal opacity-75">Masjid Nabawi</small>
           </button>
         </div>
+        <div class="col-12">
+          <button id="choosePublicAllZonesBtn" type="button" class="btn btn-krd-secondary w-100 py-2">
+            <i class="bi bi-globe2 me-1"></i> Lihat Senarai Doa Public (Tanpa Key)
+          </button>
+        </div>
       </div>
     </section>
 
@@ -85,25 +95,51 @@
         <select id="readerZoneSelect" class="form-select form-select-sm w-auto" aria-label="Pilih Zon Tanah Suci">
           <option value="Makkah">Makkah (Masjidil Haram)</option>
           <option value="Madinah">Madinah (Masjid Nabawi)</option>
+          <option value="all">Semua Lokasi</option>
         </select>
+      </div>
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2 pt-2 border-top">
+        <span class="small fw-semibold text-secondary">Jenis Doa:</span>
+        <div id="visibilityFilterGroup" class="btn-group btn-group-sm" role="group" aria-label="Tapis Jenis Doa">
+          <button type="button" class="btn btn-outline-success active" data-visibility="all">Semua</button>
+          <button type="button" class="btn btn-outline-success" data-visibility="public">
+            <i class="bi bi-globe2 me-1"></i>Doa Public <span id="publicCountBadge" class="badge text-bg-success ms-1 d-none">0</span>
+          </button>
+          <button type="button" class="btn btn-outline-success" data-visibility="private">
+            <i class="bi bi-lock-fill me-1"></i>Private
+          </button>
+        </div>
       </div>
     </section>
 
     <section id="pendingDoaCard" class="krd-card sticky-unlock-panel d-none" aria-label="Masukkan Secret Key">
-      <form id="unlockDoaForm" class="d-flex gap-2 align-items-stretch">
+      <form id="unlockDoaForm" class="d-flex flex-wrap gap-2 align-items-stretch">
         <label for="unlockSecretKey" class="visually-hidden">Secret Key</label>
-        <input type="text" class="form-control text-uppercase flex-grow-1" id="unlockSecretKey" placeholder="Secret Key (cth: KRD-8X29-PQ71)" required>
-        <button type="submit" class="btn btn-krd-primary px-3 text-nowrap">
-          <i class="bi bi-unlock me-1"></i> Buka Doa
-        </button>
+        <input type="text" class="form-control text-uppercase flex-grow-1" style="min-width: 160px;" id="unlockSecretKey" placeholder="Secret Key (cth: KRD-8X29-PQ71)" required>
+        <div class="d-flex gap-2 flex-shrink-0">
+          <button type="submit" class="btn btn-krd-primary px-3 text-nowrap">
+            <i class="bi bi-unlock me-1"></i> Buka Doa
+          </button>
+          <button id="stickyPublicBtn" type="button" class="btn btn-krd-secondary px-3 text-nowrap" aria-pressed="false" title="Senarai semua doa public di kawasan ini">
+            <i class="bi bi-globe2 me-1"></i> Public
+          </button>
+        </div>
       </form>
     </section>
 
     <section id="noPendingDoaCard" class="krd-card text-center d-none">
       <i class="bi bi-inbox fs-1 text-muted"></i>
-      <h2 class="h6 fw-bold mt-2">Tiada Doa Menunggu Buat Masa Ini</h2>
-      <p class="small text-secondary mb-3">Tiada doa berstatus menunggu dalam rekod semasa buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
-      <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
+      <h2 id="emptyStateTitle" class="h6 fw-bold mt-2">Tiada Doa Menunggu Buat Masa Ini</h2>
+      <p id="emptyStateDesc" class="small text-secondary mb-3">Tiada doa berstatus menunggu dalam rekod semasa buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.</p>
+      <div class="d-flex justify-content-center flex-wrap gap-2">
+        <button id="emptyShowPublicBtn" type="button" class="btn btn-krd-secondary d-none">
+          <i class="bi bi-globe2 me-1"></i> Lihat Doa Public
+        </button>
+        <button id="emptyShowAllBtn" type="button" class="btn btn-krd-outline d-none">
+          Lihat Semua Doa
+        </button>
+        <a href="./submit-doa.html" class="btn btn-krd-primary">Kirim Doa Sekarang</a>
+      </div>
     </section>
 
     <section id="pendingDoaListSection" class="mb-3 d-none" aria-label="Senarai Doa Dikirim">
@@ -127,7 +163,7 @@
       <div class="modal-content border-success">
         <div class="modal-header">
           <h2 id="unlockedDoaModalLabel" class="modal-title h6 fw-bold mb-0">Bacaan Doa</h2>
-          <span class="badge text-bg-success ms-auto">Telah Diizinkan</span>
+          <span id="unlockedStatusBadge" class="badge text-bg-success ms-auto">Telah Diizinkan</span>
         </div>
         <div class="modal-body">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">

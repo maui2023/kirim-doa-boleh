@@ -4,6 +4,7 @@ import {
   completeDoa,
   fetchDoaStats,
   fetchPendingDoaFeed,
+  openPublicDoa,
   submitDoa,
   unlockDoaByKey,
   validateMalaysianPhone
@@ -167,12 +168,16 @@ function initSubmitPage() {
       window.location.origin && window.location.origin !== "null"
         ? new URL("../", window.location.href).href
         : "https://kirim-doa-boleh.mauisabily.workers.dev/";
+    const publicReadUrl =
+      window.location.origin && window.location.origin !== "null"
+        ? new URL("./read-doa.html?visibility=public", window.location.href).href
+        : "https://kirim-doa-boleh.mauisabily.workers.dev/pages/read-doa.html?visibility=public";
     const placeLabel = prayerLocation === "Madinah" ? "Madinah" : "Makkah";
 
     if (visibility === "public") {
       return {
-        appUrl,
-        text: `Assalamualaikum, jom bantu bacakan doa saya di ${placeLabel}. Secret Key: ${secretKey} Buka di: ${appUrl}`
+        appUrl: publicReadUrl,
+        text: `Assalamualaikum, jom bantu bacakan doa saya di ${placeLabel}. Boleh buka terus tanpa key di: ${publicReadUrl} (Secret Key: ${secretKey})`
       };
     }
 
@@ -196,7 +201,7 @@ function initSubmitPage() {
     if (socialShareHint) {
       socialShareHint.textContent =
         shareInfo.visibility === "public"
-          ? "Mod Terbuka: Secret Key disertakan dalam teks pos supaya pembaca di Tanah Suci boleh terus membacakan doa anda."
+          ? "Mod Terbuka: Pembaca di Tanah Suci boleh terus membuka dan membacakan doa anda tanpa perlu memasukkan Secret Key."
           : "Mod Private: Pos hanya mengandungi pautan dan ayat promosi Kirim Doa Boleh (tanpa Secret Key).";
     }
   }
@@ -488,17 +493,27 @@ function initReadPage() {
   const saudiDetectedIpLine = document.getElementById("saudiDetectedIpLine");
   const chooseMakkahBtn = document.getElementById("chooseMakkahBtn");
   const chooseMadinahBtn = document.getElementById("chooseMadinahBtn");
+  const choosePublicAllZonesBtn = document.getElementById("choosePublicAllZonesBtn");
   const zoneFilterBar = document.getElementById("zoneFilterBar");
   const zoneStatusBadge = document.getElementById("zoneStatusBadge");
   const readerZoneSelect = document.getElementById("readerZoneSelect");
+  const visibilityFilterGroup = document.getElementById("visibilityFilterGroup");
+  const publicCountBadge = document.getElementById("publicCountBadge");
+  const quickPublicDoaBtn = document.getElementById("quickPublicDoaBtn");
+  const stickyPublicBtn = document.getElementById("stickyPublicBtn");
   const refreshBtn = document.getElementById("refreshPendingBtn");
   const emptyState = document.getElementById("noPendingDoaCard");
+  const emptyStateTitle = document.getElementById("emptyStateTitle");
+  const emptyStateDesc = document.getElementById("emptyStateDesc");
+  const emptyShowPublicBtn = document.getElementById("emptyShowPublicBtn");
+  const emptyShowAllBtn = document.getElementById("emptyShowAllBtn");
   const pendingListSection = document.getElementById("pendingDoaListSection");
   const pendingListEl = document.getElementById("pendingDoaList");
   const pendingCard = document.getElementById("pendingDoaCard");
   const unlockForm = document.getElementById("unlockDoaForm");
   const secretKeyInput = document.getElementById("unlockSecretKey");
   const unlockedModalEl = document.getElementById("unlockedDoaModal");
+  const unlockedStatusBadge = document.getElementById("unlockedStatusBadge");
   const unlockedSender = document.getElementById("unlockedSenderName");
   const unlockedCategory = document.getElementById("unlockedCategory");
   const unlockedContent = document.getElementById("unlockedDoaContent");
@@ -512,11 +527,62 @@ function initReadPage() {
     return window.bootstrap.Modal.getOrCreateInstance(unlockedModalEl);
   }
 
+  const initialParams = new URLSearchParams(window.location.search);
+  const paramVisibility = (initialParams.get("visibility") || "").trim().toLowerCase();
+  const paramLocation = (initialParams.get("location") || "").trim();
+
   let pendingItems = [];
   let activeDoaId = null;
   let activeSecretKey = null;
+  let activeDoaVisibility = "private";
   let activeCoords = null;
-  let selectedZoneOverride = "";
+  let selectedZoneOverride = paramLocation;
+  let selectedVisibility =
+    paramVisibility === "public" || paramVisibility === "private" ? paramVisibility : "all";
+
+  function syncVisibilityControls() {
+    if (visibilityFilterGroup) {
+      visibilityFilterGroup.querySelectorAll("[data-visibility]").forEach((btn) => {
+        const isActive = btn.getAttribute("data-visibility") === selectedVisibility;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      });
+    }
+    if (quickPublicDoaBtn) {
+      const isPublicActive = selectedVisibility === "public";
+      quickPublicDoaBtn.classList.toggle("btn-krd-secondary", isPublicActive);
+      quickPublicDoaBtn.classList.toggle("btn-krd-primary", !isPublicActive);
+      quickPublicDoaBtn.setAttribute("aria-pressed", isPublicActive ? "true" : "false");
+      quickPublicDoaBtn.innerHTML = isPublicActive
+        ? '<i class="bi bi-list-ul me-1"></i> Semua Doa'
+        : '<i class="bi bi-globe2 me-1"></i> Doa Public';
+    }
+    if (stickyPublicBtn) {
+      const isPublicActive = selectedVisibility === "public";
+      stickyPublicBtn.classList.toggle("btn-success", isPublicActive);
+      stickyPublicBtn.classList.toggle("btn-krd-secondary", !isPublicActive);
+      stickyPublicBtn.setAttribute("aria-pressed", isPublicActive ? "true" : "false");
+    }
+  }
+
+  function showUnlockedModal(unlocked, { isPublic = false } = {}) {
+    activeDoaId = unlocked.id;
+    activeDoaVisibility = unlocked.visibility || (isPublic ? "public" : "private");
+    highlightActiveQueueItem();
+    if (unlockedStatusBadge) {
+      unlockedStatusBadge.textContent =
+        activeDoaVisibility === "public" ? "Doa Public" : "Telah Diizinkan";
+    }
+    unlockedSender.textContent = unlocked.sender_name;
+    unlockedCategory.textContent = unlocked.category;
+    unlockedContent.textContent = unlocked.doa_content;
+    if (completeBtn) {
+      completeBtn.classList.remove("d-none");
+      completeBtn.disabled = false;
+    }
+    closeUnlockedModalBtn?.classList.add("d-none");
+    getUnlockedModal()?.show();
+  }
 
   function highlightActiveQueueItem() {
     if (!pendingListEl) {
@@ -536,7 +602,9 @@ function initReadPage() {
     }
 
     activeDoaId = pending.id;
-    pendingCard?.classList.remove("d-none");
+    if (pending.visibility !== "public" || focusInput) {
+      pendingCard?.classList.remove("d-none");
+    }
     highlightActiveQueueItem();
 
     if (focusInput) {
@@ -545,6 +613,8 @@ function initReadPage() {
   }
 
   function createQueueItemElement(item, index) {
+    const visNorm = String(item.visibility || "").trim().toLowerCase();
+    const isPublic = visNorm === "public" || visNorm === "terbuka";
     const card = document.createElement("article");
     card.className = "doa-queue-item";
     card.setAttribute("data-doa-id", item.id);
@@ -560,11 +630,27 @@ function initReadPage() {
     const badgesWrap = document.createElement("div");
     badgesWrap.className = "d-flex align-items-center gap-1 flex-wrap";
 
+    const visEl = document.createElement("span");
+    visEl.className = isPublic
+      ? "badge rounded-pill text-bg-success"
+      : "badge rounded-pill text-bg-secondary";
+    const visIcon = document.createElement("i");
+    visIcon.className = isPublic ? "bi bi-globe2 me-1" : "bi bi-lock-fill me-1";
+    visEl.append(visIcon, document.createTextNode(isPublic ? "Public" : "Private"));
+    badgesWrap.append(visEl);
+
     if (item.status === "authorized") {
       const statusEl = document.createElement("span");
       statusEl.className = "badge rounded-pill text-bg-warning";
       statusEl.textContent = "Belum Selesai";
       badgesWrap.append(statusEl);
+    }
+
+    if (item.prayer_location) {
+      const locEl = document.createElement("span");
+      locEl.className = "badge rounded-pill text-bg-light border";
+      locEl.textContent = item.prayer_location;
+      badgesWrap.append(locEl);
     }
 
     const catEl = document.createElement("span");
@@ -587,23 +673,63 @@ function initReadPage() {
     const actionsRow = document.createElement("div");
     actionsRow.className = "d-flex";
 
-    const waLink = document.createElement("a");
-    waLink.href = item.whatsapp_url;
-    waLink.target = "_blank";
-    waLink.rel = "noopener noreferrer";
-    waLink.className =
-      "btn btn-sm btn-krd-secondary btn-doa-action w-100 d-flex align-items-center justify-content-center gap-1";
-    const waIcon = document.createElement("i");
-    waIcon.className = "bi bi-whatsapp";
-    const waLabel = document.createElement("span");
-    waLabel.textContent = "Mohon Key (WhatsApp)";
-    waLink.append(waIcon, waLabel);
-    waLink.addEventListener("click", (event) => {
-      event.stopPropagation();
-      selectPendingDoa(item);
-    });
+    if (isPublic) {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className =
+        "btn btn-sm btn-krd-primary btn-doa-action w-100 d-flex align-items-center justify-content-center gap-1";
+      openBtn.setAttribute("aria-label", "Buka doa public tanpa key");
+      const openIcon = document.createElement("i");
+      openIcon.className = "bi bi-envelope-open";
+      const openLabel = document.createElement("span");
+      openLabel.textContent = "Buka";
+      openBtn.append(openIcon, openLabel);
 
-    actionsRow.append(waLink);
+      openBtn.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        selectPendingDoa(item);
+        const origHtml = openBtn.innerHTML;
+        openBtn.disabled = true;
+        openBtn.textContent = "Membuka...";
+        try {
+          const unlocked = await openPublicDoa(item, activeCoords);
+          activeSecretKey = null;
+          showUnlockedModal(unlocked, { isPublic: true });
+          showToast("Doa public berjaya dibuka. Semoga Allah memakbulkan doa ini.", "success");
+        } catch (err) {
+          if (err.status === 400 && /Secret Key/i.test(err.message || "")) {
+            selectPendingDoa(item, { focusInput: true });
+            showToast(err.message, "warning");
+          } else {
+            showToast(err.message || "Gagal membuka doa public.", "danger");
+          }
+        } finally {
+          openBtn.disabled = false;
+          openBtn.innerHTML = origHtml;
+        }
+      });
+
+      actionsRow.append(openBtn);
+    } else {
+      const waLink = document.createElement("a");
+      waLink.href = item.whatsapp_url;
+      waLink.target = "_blank";
+      waLink.rel = "noopener noreferrer";
+      waLink.className =
+        "btn btn-sm btn-krd-secondary btn-doa-action w-100 d-flex align-items-center justify-content-center gap-1";
+      const waIcon = document.createElement("i");
+      waIcon.className = "bi bi-whatsapp";
+      const waLabel = document.createElement("span");
+      waLabel.textContent = "Mohon Key (WhatsApp)";
+      waLink.append(waIcon, waLabel);
+      waLink.addEventListener("click", (event) => {
+        event.stopPropagation();
+        selectPendingDoa(item);
+      });
+
+      actionsRow.append(waLink);
+    }
+
     card.append(topRow, metaRow, actionsRow);
 
     card.addEventListener("click", () => selectPendingDoa(item));
@@ -705,11 +831,13 @@ function initReadPage() {
   }
 
   async function loadPending() {
+    syncVisibilityControls();
     getUnlockedModal()?.hide();
     errorAlert?.classList.add("d-none");
     locationGateCard?.classList.add("d-none");
     saudiZoneChoiceCard?.classList.add("d-none");
     activeSecretKey = null;
+    activeDoaVisibility = "private";
     if (countLabel) {
       countLabel.textContent = "Mengesahkan lokasi Tanah Suci...";
     }
@@ -722,11 +850,15 @@ function initReadPage() {
     }
 
     activeCoords = gps.coords || null;
-    const requestedZone = selectedZoneOverride || (gps.ok ? gps.detectedZone : "");
+    let requestedZone = selectedZoneOverride || (gps.ok ? gps.detectedZone : "");
+    if (!requestedZone && selectedVisibility === "public") {
+      requestedZone = "all";
+    }
 
     try {
       const feed = await fetchPendingDoaFeed({
         location: requestedZone,
+        visibility: selectedVisibility,
         lat: activeCoords?.lat ?? null,
         lng: activeCoords?.lng ?? null
       });
@@ -740,6 +872,13 @@ function initReadPage() {
 
       const verificationMode = feed.location_verification?.mode || "gps";
       const resolvedZone = feed.prayer_location || requestedZone || "Makkah";
+      const zoneDisplayLabel = resolvedZone === "all" ? "Semua Lokasi" : resolvedZone;
+      const publicCount = Number(feed.public_pending_count || 0);
+
+      if (publicCountBadge) {
+        publicCountBadge.textContent = String(publicCount);
+        publicCountBadge.classList.toggle("d-none", publicCount === 0);
+      }
 
       if (zoneFilterBar) {
         zoneFilterBar.classList.remove("d-none");
@@ -751,9 +890,10 @@ function initReadPage() {
       if (zoneStatusBadge) {
         if (verificationMode === "gps") {
           const dist = feed.location_verification?.distance_km;
+          const gpsZone = feed.location_verification?.detected_zone || resolvedZone;
           zoneStatusBadge.textContent = Number.isFinite(dist)
-            ? `GPS Disahkan (${resolvedZone} • ${dist} km)`
-            : `GPS Disahkan (${resolvedZone})`;
+            ? `GPS Disahkan (${gpsZone} • ${dist} km)`
+            : `GPS Disahkan (${gpsZone})`;
         } else if (verificationMode === "geoip_sa") {
           const ipLabel = feed.location_verification?.ip_info?.city || "Arab Saudi";
           zoneStatusBadge.textContent = `IP ${ipLabel} • Zon:`;
@@ -771,8 +911,33 @@ function initReadPage() {
       if (pendingItems.length === 0) {
         activeDoaId = null;
         if (countLabel) {
-          countLabel.textContent = `Tiada doa menunggu untuk zon ${resolvedZone}`;
+          countLabel.textContent =
+            selectedVisibility === "public"
+              ? `Tiada doa public menunggu (${zoneDisplayLabel})`
+              : selectedVisibility === "private"
+                ? `Tiada doa private menunggu (${zoneDisplayLabel})`
+                : `Tiada doa menunggu untuk zon ${zoneDisplayLabel}`;
         }
+        if (emptyStateTitle && emptyStateDesc) {
+          if (selectedVisibility === "public") {
+            emptyStateTitle.textContent = "Tiada Doa Public Menunggu Buat Masa Ini";
+            emptyStateDesc.textContent =
+              "Tiada doa berstatus Terbuka (Public) dalam zon ini. Anda boleh semak semua doa atau cuba tukar ke Semua Lokasi.";
+          } else if (selectedVisibility === "private") {
+            emptyStateTitle.textContent = "Tiada Doa Private Menunggu Buat Masa Ini";
+            emptyStateDesc.textContent =
+              "Tiada doa berstatus Private dalam zon ini buat masa ini.";
+          } else {
+            emptyStateTitle.textContent = "Tiada Doa Menunggu Buat Masa Ini";
+            emptyStateDesc.textContent =
+              "Tiada doa berstatus menunggu dalam rekod semasa buat masa ini. Anda boleh menghantar doa baharu di halaman Kirim Doa.";
+          }
+        }
+        emptyShowPublicBtn?.classList.toggle(
+          "d-none",
+          selectedVisibility === "public" || publicCount === 0
+        );
+        emptyShowAllBtn?.classList.toggle("d-none", selectedVisibility === "all");
         pendingListSection?.classList.add("d-none");
         pendingCard?.classList.remove("d-none");
         emptyState.classList.remove("d-none");
@@ -780,7 +945,13 @@ function initReadPage() {
       }
 
       if (countLabel) {
-        countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} doa menunggu (${resolvedZone})`;
+        const typeLabel =
+          selectedVisibility === "public"
+            ? "doa public"
+            : selectedVisibility === "private"
+              ? "doa private"
+              : "doa menunggu";
+        countLabel.textContent = `Menunjukkan ${pendingItems.length} daripada ${feed.total_pending} ${typeLabel} (${zoneDisplayLabel})`;
       }
       emptyState.classList.add("d-none");
       pendingCard?.classList.remove("d-none");
@@ -829,8 +1000,40 @@ function initReadPage() {
     selectedZoneOverride = "Madinah";
     loadPending();
   });
+  choosePublicAllZonesBtn?.addEventListener("click", () => {
+    selectedVisibility = "public";
+    selectedZoneOverride = "all";
+    loadPending();
+  });
   readerZoneSelect?.addEventListener("change", () => {
     selectedZoneOverride = readerZoneSelect.value || "Makkah";
+    loadPending();
+  });
+  quickPublicDoaBtn?.addEventListener("click", () => {
+    selectedVisibility = selectedVisibility === "public" ? "all" : "public";
+    loadPending();
+  });
+  stickyPublicBtn?.addEventListener("click", () => {
+    selectedVisibility = selectedVisibility === "public" ? "all" : "public";
+    loadPending();
+  });
+  visibilityFilterGroup?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-visibility]");
+    if (!btn) {
+      return;
+    }
+    const nextVis = btn.getAttribute("data-visibility") || "all";
+    if (nextVis !== selectedVisibility) {
+      selectedVisibility = nextVis;
+      loadPending();
+    }
+  });
+  emptyShowPublicBtn?.addEventListener("click", () => {
+    selectedVisibility = "public";
+    loadPending();
+  });
+  emptyShowAllBtn?.addEventListener("click", () => {
+    selectedVisibility = "all";
     loadPending();
   });
 
@@ -839,18 +1042,8 @@ function initReadPage() {
     try {
       const enteredKey = secretKeyInput.value.trim();
       const unlocked = await unlockDoaByKey(pendingItems, enteredKey, activeCoords);
-      activeDoaId = unlocked.id;
       activeSecretKey = enteredKey;
-      highlightActiveQueueItem();
-      unlockedSender.textContent = unlocked.sender_name;
-      unlockedCategory.textContent = unlocked.category;
-      unlockedContent.textContent = unlocked.doa_content;
-      if (completeBtn) {
-        completeBtn.classList.remove("d-none");
-        completeBtn.disabled = false;
-      }
-      closeUnlockedModalBtn?.classList.add("d-none");
-      getUnlockedModal()?.show();
+      showUnlockedModal(unlocked, { isPublic: unlocked.visibility === "public" });
       showToast("Doa berjaya dinyahsulit. Semoga Allah memakbulkan doa ini.", "success");
     } catch (err) {
       showToast(err.message || "Secret Key tidak sah.", "danger");
@@ -858,14 +1051,14 @@ function initReadPage() {
   });
 
   completeBtn?.addEventListener("click", async () => {
-    if (!activeDoaId || !activeSecretKey) {
+    if (!activeDoaId || (!activeSecretKey && activeDoaVisibility !== "public")) {
       return;
     }
     const originalHtml = completeBtn.innerHTML;
     completeBtn.disabled = true;
     completeBtn.textContent = "Mengemas kini...";
     try {
-      await completeDoa(activeDoaId, activeSecretKey);
+      await completeDoa(activeDoaId, activeSecretKey || "");
       secretKeyInput.value = "";
       activeSecretKey = null;
       completeBtn.classList.add("d-none");

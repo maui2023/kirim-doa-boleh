@@ -13,12 +13,15 @@ from urllib.parse import parse_qs, urlparse
 
 from backend.database import DEFAULT_ENC_DB_PATH, encrypted_db_session, initialize_database
 from backend.doa_service import (
+    DEFAULT_FEED_LIMIT,
     DEFAULT_FEED_PATH,
+    DEFAULT_PUBLIC_FEED_LIMIT,
     AuthorizationError,
     DoaNotFoundError,
     ValidationError,
     complete_doa,
     export_pending_feed,
+    get_doa_stats,
     list_pending_doa_feed,
     submit_doa,
     unlock_doa,
@@ -72,16 +75,40 @@ class KirimDoaRequestHandler(SimpleHTTPRequestHandler):
             )
             return
 
+        if parsed.path == "/api/stats":
+            try:
+                with _DB_LOCK:
+                    if not self.enc_db_path.exists():
+                        initialize_database(enc_path=self.enc_db_path)
+                    with encrypted_db_session(enc_path=self.enc_db_path, read_only=True) as conn:
+                        stats = get_doa_stats(conn)
+                self._send_json(HTTPStatus.OK, stats)
+            except EncryptionError as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
         if parsed.path == "/api/pending":
             try:
                 query = parse_qs(parsed.query)
                 location = query.get("location", [None])[0]
+                visibility = query.get("visibility", [None])[0]
+                limit = (
+                    DEFAULT_PUBLIC_FEED_LIMIT
+                    if (visibility or "").strip().lower() in ("public", "terbuka")
+                    else DEFAULT_FEED_LIMIT
+                )
                 key = load_key()
                 with _DB_LOCK:
                     if not self.enc_db_path.exists():
                         initialize_database(enc_path=self.enc_db_path)
                     with encrypted_db_session(enc_path=self.enc_db_path, read_only=True) as conn:
-                        feed = list_pending_doa_feed(conn, key, limit=5, prayer_location=location)
+                        feed = list_pending_doa_feed(
+                            conn,
+                            key,
+                            limit=limit,
+                            prayer_location=location,
+                            visibility=visibility,
+                        )
                 self._send_json(HTTPStatus.OK, feed)
             except ValidationError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})

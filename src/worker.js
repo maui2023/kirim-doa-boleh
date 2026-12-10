@@ -14,6 +14,7 @@ const MAX_CATEGORY_LENGTH = 60;
 const MAX_DOA_LENGTH = 2000;
 const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_FEED_LIMIT = 5;
+const DEFAULT_PUBLIC_FEED_LIMIT = 100;
 const GEOFENCE_RADIUS_KM = 100;
 const HOLY_ZONES = {
   Makkah: { lat: 21.4225, lng: 39.8262 },
@@ -279,6 +280,20 @@ function normalizeVisibility(value) {
     return "public";
   }
   throw new HttpError(400, "Mod privasi tidak sah. Pilih private atau public.");
+}
+
+function normalizeVisibilityFilter(value) {
+  const cleaned = String(value || "").trim().toLowerCase();
+  if (!cleaned || cleaned === "all" || cleaned === "semua") {
+    return null;
+  }
+  if (cleaned === "public" || cleaned === "terbuka") {
+    return "public";
+  }
+  if (cleaned === "private") {
+    return "private";
+  }
+  throw new HttpError(400, "Penapis mod privasi tidak sah. Pilih all, public, atau private.");
 }
 
 function haversineDistanceKm(lat1, lon1, lat2, lon2) {
@@ -650,15 +665,22 @@ async function handlePending(request, env) {
   const nowIso = new Date().toISOString();
   const url = new URL(request.url);
   const requestedLocation = url.searchParams.get("location");
+  const requestedVisibility = normalizeVisibilityFilter(url.searchParams.get("visibility"));
+  const normalizedReqLoc = requestedLocation ? requestedLocation.trim().toLowerCase() : "";
   const activeLocation =
-    requestedLocation && requestedLocation.trim()
-      ? normalizePrayerLocation(requestedLocation)
-      : locationCheck.detectedZone;
+    normalizedReqLoc === "all" || normalizedReqLoc === "semua"
+      ? "all"
+      : requestedLocation && requestedLocation.trim()
+        ? normalizePrayerLocation(requestedLocation)
+        : locationCheck.detectedZone;
+
+  const feedLimit = requestedVisibility === "public" ? DEFAULT_PUBLIC_FEED_LIMIT : DEFAULT_FEED_LIMIT;
 
   if (!activeLocation) {
     return jsonResponse({
       generated_at: nowIso,
       prayer_location: null,
+      visibility_filter: requestedVisibility || "all",
       location_verification: {
         mode: locationCheck.mode,
         detected_zone: null,
@@ -668,18 +690,32 @@ async function handlePending(request, env) {
         ip_info: locationCheck.ipInfo || null
       },
       total_pending: 0,
-      limit: DEFAULT_FEED_LIMIT,
+      public_pending_count: 0,
+      limit: feedLimit,
       items: []
     });
   }
 
   const masterKey = await loadMasterCryptoKey(env.DOA_ENCRYPTION_KEY, ["decrypt"]);
 
-  let whereSql = "status IN ('pending', 'authorized') AND expires_at > ?";
-  const countParams = [nowIso];
-  if (activeLocation) {
-    whereSql += " AND prayer_location = ?";
-    countParams.push(activeLocation);
+  let baseWhereSql = "status IN ('pending', 'authorized') AND expires_at > ?";
+  const baseParams = [nowIso];
+  if (activeLocation && activeLocation !== "all") {
+    baseWhereSql += " AND prayer_location = ?";
+    baseParams.push(activeLocation);
+  }
+
+  const publicCountRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS total FROM doa WHERE ${baseWhereSql} AND visibility = 'public'`
+  )
+    .bind(...baseParams)
+    .first();
+
+  let whereSql = baseWhereSql;
+  const countParams = [...baseParams];
+  if (requestedVisibility) {
+    whereSql += " AND visibility = ?";
+    countParams.push(requestedVisibility);
   }
 
   const countRow = await env.DB.prepare(
@@ -689,25 +725,32 @@ async function handlePending(request, env) {
     .first();
 
   const { results } = await env.DB.prepare(
-    `SELECT id, sender_phone_encrypted, category, prayer_location, visibility,
-            payload_encrypted, status, created_at
+    `SELECT id, sender_name, sender_phone_encrypted, category, prayer_location, visibility,
+            doa_content, payload_encrypted, status, created_at
      FROM doa
      WHERE ${whereSql}
      ORDER BY created_at ASC
      LIMIT ?`
   )
-    .bind(...countParams, DEFAULT_FEED_LIMIT)
+    .bind(...countParams, feedLimit)
     .all();
 
   const items = [];
   for (const row of results || []) {
     const phone = await decryptTextWithKey(row.sender_phone_encrypted, masterKey, row.id);
     const rowLocation = row.prayer_location || "Makkah";
+    const rawVis = String(row.visibility || "private").trim().toLowerCase();
+    const rowVisibility = rawVis === "public" || rawVis === "terbuka" ? "public" : "private";
+    const canOpenWithoutKey =
+      rowVisibility === "public" &&
+      Boolean(row.sender_name && row.sender_name !== "[Tersulit]") &&
+      Boolean(row.doa_content && row.doa_content !== "[Tersulit]");
     items.push({
       id: row.id,
       category: row.category,
       prayer_location: rowLocation,
-      visibility: row.visibility || "private",
+      visibility: rowVisibility,
+      can_open_without_key: canOpenWithoutKey,
       status: row.status,
       created_at: row.created_at,
       sender_phone_display: formatPhoneDisplay(phone),
@@ -719,6 +762,7 @@ async function handlePending(request, env) {
   return jsonResponse({
     generated_at: nowIso,
     prayer_location: activeLocation || null,
+    visibility_filter: requestedVisibility || "all",
     location_verification: {
       mode: locationCheck.mode,
       detected_zone: locationCheck.detectedZone,
@@ -728,7 +772,8 @@ async function handlePending(request, env) {
       ip_info: locationCheck.ipInfo || null
     },
     total_pending: Number(countRow?.total || 0),
-    limit: DEFAULT_FEED_LIMIT,
+    public_pending_count: Number(publicCountRow?.total || 0),
+    limit: feedLimit,
     items
   });
 }
@@ -842,41 +887,67 @@ async function handleUnlock(request, env) {
   await verifyReaderLocation(request, env, body);
   const doaId = String(body.doa_id || "").trim();
   const secretKey = String(body.secret_key || "").trim().toUpperCase();
+
+  let row;
   if (!secretKey) {
-    throw new HttpError(400, "Secret Key wajib diisi.");
-  }
+    if (!doaId) {
+      throw new HttpError(400, "Secret Key wajib diisi.");
+    }
+    row = await env.DB.prepare(
+      `SELECT id, sender_name, category, prayer_location, visibility, doa_content, payload_encrypted, key_hash, status, expires_at
+       FROM doa WHERE id = ?`
+    )
+      .bind(doaId)
+      .first();
+    if (!row) {
+      throw new HttpError(404, "Rekod doa tidak ditemui.");
+    }
+    const rowVis = String(row.visibility || "private").trim().toLowerCase();
+    if (rowVis !== "public" && rowVis !== "terbuka") {
+      throw new HttpError(400, "Secret Key wajib diisi untuk membuka doa private.");
+    }
+    if (row.status === "completed") {
+      throw new HttpError(403, "Doa ini telah selesai dibaca.");
+    }
+    if (row.expires_at <= new Date().toISOString()) {
+      throw new HttpError(403, "Rekod doa ini telah tamat tempoh.");
+    }
+    if (!row.sender_name || row.sender_name === "[Tersulit]" || !row.doa_content || row.doa_content === "[Tersulit]") {
+      throw new HttpError(400, "Doa terbuka ini memerlukan Secret Key daripada pos pengirim.");
+    }
+  } else {
+    const candidateHash = await sha256Hex(secretKey);
+    row = doaId
+      ? await env.DB.prepare(
+          `SELECT id, sender_name, category, prayer_location, visibility, doa_content, payload_encrypted, key_hash, status, expires_at
+           FROM doa WHERE id = ?`
+        )
+          .bind(doaId)
+          .first()
+      : await env.DB.prepare(
+          `SELECT id, sender_name, category, prayer_location, visibility, doa_content, payload_encrypted, key_hash, status, expires_at
+           FROM doa WHERE key_hash = ?`
+        )
+          .bind(candidateHash)
+          .first();
 
-  const candidateHash = await sha256Hex(secretKey);
-  const row = doaId
-    ? await env.DB.prepare(
-        `SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted, key_hash, status, expires_at
-         FROM doa WHERE id = ?`
-      )
-        .bind(doaId)
-        .first()
-    : await env.DB.prepare(
-        `SELECT id, sender_name, category, prayer_location, doa_content, payload_encrypted, key_hash, status, expires_at
-         FROM doa WHERE key_hash = ?`
-      )
-        .bind(candidateHash)
-        .first();
-
-  if (!row) {
-    throw new HttpError(doaId ? 404 : 403, doaId ? "Rekod doa tidak ditemui." : "Secret Key tidak sah.");
-  }
-  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
-    throw new HttpError(403, "Secret Key tidak sah.");
-  }
-  if (row.status === "completed") {
-    throw new HttpError(403, "Doa ini telah selesai dibaca.");
-  }
-  if (row.expires_at <= new Date().toISOString()) {
-    throw new HttpError(403, "Rekod doa ini telah tamat tempoh.");
+    if (!row) {
+      throw new HttpError(doaId ? 404 : 403, doaId ? "Rekod doa tidak ditemui." : "Secret Key tidak sah.");
+    }
+    if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
+      throw new HttpError(403, "Secret Key tidak sah.");
+    }
+    if (row.status === "completed") {
+      throw new HttpError(403, "Doa ini telah selesai dibaca.");
+    }
+    if (row.expires_at <= new Date().toISOString()) {
+      throw new HttpError(403, "Rekod doa ini telah tamat tempoh.");
+    }
   }
 
   let senderName = row.sender_name;
   let doaContent = row.doa_content;
-  if (row.payload_encrypted && (senderName === "[Tersulit]" || doaContent === "[Tersulit]")) {
+  if (secretKey && row.payload_encrypted && (senderName === "[Tersulit]" || doaContent === "[Tersulit]")) {
     const decrypted = await decryptPayloadWithSecretKey(row.payload_encrypted, secretKey, row.id);
     senderName = decrypted.sender_name || senderName;
     doaContent = decrypted.doa_content || doaContent;
@@ -896,6 +967,7 @@ async function handleUnlock(request, env) {
     sender_name: senderName,
     category: row.category,
     prayer_location: row.prayer_location || "Makkah",
+    visibility: row.visibility || "private",
     doa_content: doaContent,
     status: "authorized",
     authorized_at: nowIso
@@ -907,20 +979,27 @@ async function handleComplete(request, env) {
   const body = await readJsonBody(request);
   const doaId = String(body.doa_id || "").trim();
   const secretKey = String(body.secret_key || "").trim().toUpperCase();
-  if (!doaId || !secretKey) {
-    throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
+  if (!doaId) {
+    throw new HttpError(400, "ID doa wajib diisi.");
   }
 
-  const row = await env.DB.prepare("SELECT id, key_hash, status, read_at FROM doa WHERE id = ?")
+  const row = await env.DB.prepare("SELECT id, visibility, key_hash, status, read_at FROM doa WHERE id = ?")
     .bind(doaId)
     .first();
   if (!row) {
     throw new HttpError(404, "Rekod doa tidak ditemui.");
   }
 
-  const candidateHash = await sha256Hex(secretKey);
-  if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
-    throw new HttpError(403, "Secret Key tidak sah.");
+  const rowVis = String(row.visibility || "private").trim().toLowerCase();
+  const isPublicWithoutKey = (rowVis === "public" || rowVis === "terbuka") && !secretKey;
+  if (!isPublicWithoutKey) {
+    if (!secretKey) {
+      throw new HttpError(400, "ID doa dan Secret Key wajib diisi.");
+    }
+    const candidateHash = await sha256Hex(secretKey);
+    if (!constantTimeEqualHex(candidateHash, row.key_hash)) {
+      throw new HttpError(403, "Secret Key tidak sah.");
+    }
   }
 
   const nowIso = new Date().toISOString();

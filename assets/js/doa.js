@@ -242,11 +242,19 @@ export async function fetchDoaStats() {
   return data;
 }
 
-export async function fetchPendingDoaFeed({ location = "", lat = null, lng = null } = {}) {
+export async function fetchPendingDoaFeed({
+  location = "",
+  visibility = "",
+  lat = null,
+  lng = null
+} = {}) {
   const url = await apiUrl("/pending");
   const params = new URLSearchParams({ _t: String(Date.now()) });
   if (location) {
     params.set("location", location);
+  }
+  if (visibility && visibility !== "all") {
+    params.set("visibility", visibility);
   }
   if (Number.isFinite(lat) && Number.isFinite(lng)) {
     params.set("lat", String(lat));
@@ -263,10 +271,46 @@ export async function fetchPendingDoaFeed({ location = "", lat = null, lng = nul
   return {
     generated_at: data.generated_at || null,
     prayer_location: data.prayer_location || null,
+    visibility_filter: data.visibility_filter || "all",
     location_verification: data.location_verification || null,
     total_pending: Number(data.total_pending || 0),
+    public_pending_count: Number(data.public_pending_count || 0),
     limit: Number(data.limit || 5),
     items: Array.isArray(data.items) ? data.items : []
+  };
+}
+
+export async function openPublicDoa(pendingItem, coords = null) {
+  if (!pendingItem || !pendingItem.id) {
+    throw new Error("Rekod doa tidak ditemui.");
+  }
+
+  const payload = { doa_id: pendingItem.id };
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    payload.lat = coords.lat;
+    payload.lng = coords.lng;
+  }
+
+  const url = await apiUrl("/unlock");
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(body.error || "Gagal membuka doa terbuka.");
+    err.status = resp.status;
+    throw err;
+  }
+
+  return {
+    id: body.id || pendingItem.id,
+    sender_name: body.sender_name,
+    category: body.category || pendingItem.category || "Umum",
+    prayer_location: body.prayer_location || pendingItem.prayer_location || "Makkah",
+    visibility: body.visibility || "public",
+    doa_content: body.doa_content
   };
 }
 
@@ -311,6 +355,7 @@ export async function unlockPendingDoa(pendingItem, secretKey, coords = null) {
     sender_name: decrypted.sender_name,
     category: pendingItem.category,
     prayer_location: pendingItem.prayer_location || "Makkah",
+    visibility: pendingItem.visibility || "private",
     doa_content: decrypted.doa_content
   };
 }
@@ -355,6 +400,7 @@ export async function unlockDoaByKey(pendingItems, secretKey, coords = null) {
     sender_name: body.sender_name,
     category: body.category || "Umum",
     prayer_location: body.prayer_location || "Makkah",
+    visibility: body.visibility || "private",
     doa_content: body.doa_content
   };
 }
@@ -389,6 +435,7 @@ export async function submitDoa({
   const secretKey = generateSecretKey();
   const keyHash = await sha256Hex(secretKey);
   const payloadEncrypted = await encryptDoaPayload(name, content, secretKey, doaId);
+  const isPublic = resolvedVisibility === "public";
 
   const url = await apiUrl("/submit");
   const resp = await fetch(url, {
@@ -396,12 +443,12 @@ export async function submitDoa({
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: doaId,
-      sender_name: "[Tersulit]",
+      sender_name: isPublic ? name : "[Tersulit]",
       sender_phone: phoneCheck.normalized,
       category: cat,
       prayer_location: resolvedLocation,
       visibility: resolvedVisibility,
-      doa_content: "[Tersulit]",
+      doa_content: isPublic ? content : "[Tersulit]",
       key_hash: keyHash,
       payload_encrypted: payloadEncrypted
     })
@@ -422,20 +469,22 @@ export async function submitDoa({
   };
 }
 
-export async function completeDoa(doaId, secretKey) {
+export async function completeDoa(doaId, secretKey = "") {
   const normalizedKey = (secretKey || "").trim().toUpperCase();
-  if (!doaId || !normalizedKey) {
-    throw new Error("ID doa dan Secret Key wajib diisi.");
+  if (!doaId) {
+    throw new Error("ID doa wajib diisi.");
+  }
+
+  const payload = { doa_id: doaId };
+  if (normalizedKey) {
+    payload.secret_key = normalizedKey;
   }
 
   const url = await apiUrl("/complete");
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      doa_id: doaId,
-      secret_key: normalizedKey
-    })
+    body: JSON.stringify(payload)
   });
 
   const body = await resp.json().catch(() => ({}));

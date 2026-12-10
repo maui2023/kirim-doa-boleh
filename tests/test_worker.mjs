@@ -568,3 +568,156 @@ test("Geofencing 100km, Saudi Geo-IP fallback, and Makkah/Madinah zone filtering
   assert.equal(saUnlocked.prayer_location, "Makkah");
 });
 
+test("Public doas can be filtered, opened without key, and completed without key while private stays protected", async () => {
+  const env = createEnv();
+
+  globalThis.window = {
+    crypto: webcrypto,
+    location: { protocol: "https:", hostname: "kirim-doa-boleh.mauisabily.workers.dev", pathname: "/pages/read-doa.html" }
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input).startsWith("/")
+      ? `https://kirim-doa-boleh.mauisabily.workers.dev${input}`
+      : String(input);
+    return worker.fetch(new Request(url, init), env);
+  };
+
+  const clientDoa = await import("../assets/js/doa.js");
+
+  const privDoa = await clientDoa.submitDoa({
+    senderName: "Salman",
+    senderPhone: "012-100 2000",
+    category: "Keluarga",
+    prayerLocation: "Makkah",
+    visibility: "private",
+    doaContent: "Doa rahsia private."
+  });
+  const pubMakkah = await clientDoa.submitDoa({
+    senderName: "Aminah",
+    senderPhone: "013-300 4000",
+    category: "Rezeki",
+    prayerLocation: "Makkah",
+    visibility: "public",
+    doaContent: "Doa terbuka di Makkah untuk dibaca tanpa key."
+  });
+  const pubMadinah = await clientDoa.submitDoa({
+    senderName: "Bilal",
+    senderPhone: "014-500 6000",
+    category: "Kesihatan",
+    prayerLocation: "Madinah",
+    visibility: "public",
+    doaContent: "Doa terbuka di Madinah untuk dibaca tanpa key."
+  });
+
+  const makkahCoords = { lat: 21.4225, lng: 39.8262 };
+
+  // Filter visibility=public across all locations
+  const allPublicFeed = await clientDoa.fetchPendingDoaFeed({
+    location: "all",
+    visibility: "public",
+    ...makkahCoords
+  });
+  assert.equal(allPublicFeed.visibility_filter, "public");
+  assert.equal(allPublicFeed.prayer_location, "all");
+  assert.equal(allPublicFeed.total_pending, 2);
+  assert.equal(allPublicFeed.public_pending_count, 2);
+  assert.deepEqual(
+    allPublicFeed.items.map((item) => item.id),
+    [pubMakkah.id, pubMadinah.id]
+  );
+  assert.equal(allPublicFeed.items[0].visibility, "public");
+  assert.equal(allPublicFeed.items[0].can_open_without_key, true);
+  assert.equal("doa_content" in allPublicFeed.items[0], false);
+  assert.equal("sender_name" in allPublicFeed.items[0], false);
+
+  // Filter visibility=private in Makkah
+  const privateFeed = await clientDoa.fetchPendingDoaFeed({
+    location: "Makkah",
+    visibility: "private",
+    ...makkahCoords
+  });
+  assert.equal(privateFeed.total_pending, 1);
+  assert.equal(privateFeed.public_pending_count, 1);
+  assert.equal(privateFeed.items[0].id, privDoa.id);
+  assert.equal(privateFeed.items[0].can_open_without_key, false);
+
+  // Private doa cannot be opened or completed without a key
+  await assert.rejects(
+    () => clientDoa.openPublicDoa(privateFeed.items[0], makkahCoords),
+    /Secret Key wajib diisi/
+  );
+  await assert.rejects(
+    () => clientDoa.completeDoa(privDoa.id),
+    /Secret Key wajib diisi/
+  );
+
+  // Public doa can be opened WITHOUT key
+  const openedPublic = await clientDoa.openPublicDoa(allPublicFeed.items[0], makkahCoords);
+  assert.equal(openedPublic.id, pubMakkah.id);
+  assert.equal(openedPublic.sender_name, "Aminah");
+  assert.equal(openedPublic.doa_content, "Doa terbuka di Makkah untuk dibaca tanpa key.");
+  assert.equal(openedPublic.visibility, "public");
+
+  // Public doa can also be completed WITHOUT key
+  const completedPublic = await clientDoa.completeDoa(pubMakkah.id);
+  assert.equal(completedPublic.status, "completed");
+
+  const remainingPublic = await clientDoa.fetchPendingDoaFeed({
+    location: "all",
+    visibility: "public",
+    ...makkahCoords
+  });
+  assert.equal(remainingPublic.total_pending, 1);
+  assert.equal(remainingPublic.items[0].id, pubMadinah.id);
+
+  // Legacy public doa stored with [Tersulit] cannot be opened without key, but still opens with key
+  const legacyId = webcrypto.randomUUID();
+  const legacyKey = "KRD-ABCD-2345";
+  const legacyHash = await clientDoa.sha256Hex(legacyKey);
+  const legacyEncrypted = await clientDoa.encryptDoaPayload(
+    "Hafiz",
+    "Doa terbuka versi lama.",
+    legacyKey,
+    legacyId
+  );
+  const legacySubmitRes = await worker.fetch(
+    new Request("https://example.workers.dev/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: legacyId,
+        sender_name: "[Tersulit]",
+        sender_phone: "0198765432",
+        category: "Umum",
+        prayer_location: "Makkah",
+        visibility: "public",
+        doa_content: "[Tersulit]",
+        key_hash: legacyHash,
+        payload_encrypted: legacyEncrypted
+      })
+    }),
+    env
+  );
+  assert.equal(legacySubmitRes.status, 200);
+
+  const makkahPublicFeed = await clientDoa.fetchPendingDoaFeed({
+    location: "Makkah",
+    visibility: "public",
+    ...makkahCoords
+  });
+  assert.equal(makkahPublicFeed.items.length, 1);
+  assert.equal(makkahPublicFeed.items[0].can_open_without_key, false);
+
+  await assert.rejects(
+    () => clientDoa.openPublicDoa(makkahPublicFeed.items[0], makkahCoords),
+    /memerlukan Secret Key/
+  );
+  const unlockedLegacy = await clientDoa.unlockDoaByKey(
+    makkahPublicFeed.items,
+    legacyKey,
+    makkahCoords
+  );
+  assert.equal(unlockedLegacy.sender_name, "Hafiz");
+  assert.equal(unlockedLegacy.doa_content, "Doa terbuka versi lama.");
+});
+
